@@ -97,3 +97,6 @@ htmlcov/
 # --- OS / misc ---
 *.pid
 .DS_Store?
+
+# generated from web/ by tools/build_web.py
+src/web_assets.h

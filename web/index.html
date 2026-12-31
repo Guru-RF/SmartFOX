@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartFOX</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo" aria-hidden="true"></span><h1>SmartFOX <span id="band" class="tag"></span></h1></div>
+  <div id="rf" class="rf off" role="status">connecting…</div>
+</header>
+
+<div id="banner" class="banner" hidden></div>
+<div id="configError" class="banner error" role="alert" hidden></div>
+
+<nav id="tabs" role="tablist">
+  <button role="tab" data-tab="status" aria-selected="true">Status</button>
+  <button role="tab" data-tab="setup">Setup</button>
+  <button role="tab" data-tab="payload">Payload</button>
+  <button role="tab" data-tab="files" id="tabFiles">Audio files</button>
+  <button role="tab" data-tab="test">Test</button>
+  <button role="tab" data-tab="system">Backup &amp; system</button>
+</nav>
+
+<main>
+<section id="p-status" class="panel">
+  <div class="cards">
+    <div class="card"><h3>Transmitter</h3><p id="sRf" class="big">–</p><p id="sRfWhy" class="hint"></p></div>
+    <div class="card"><h3>Frequency</h3><p class="big"><span id="sFreq">–</span> MHz</p><p class="hint">Callsign <b id="sCall">–</b></p></div>
+    <div class="card"><h3>Battery</h3><p class="big"><span id="sBat">–</span> V</p><p class="hint" id="sBatHint"></p></div>
+    <div class="card"><h3>Clock (UTC)</h3><p class="big" id="sClock">–</p><p><button id="setClock" class="small">Set from this computer</button></p><p class="hint" id="clockMsg" role="status"></p></div>
+    <div class="card"><h3>Schedule</h3><p class="big" id="sSched">–</p><p class="hint" id="sSchedHint"></p></div>
+    <div class="card"><h3>Fox</h3><p class="hint">Firmware <b id="sVer">–</b><br>Temperature <b id="sTemp">–</b> °C<br>Running for <b id="sUp">–</b><br>Drive: <b id="sStore">–</b></p></div>
+  </div>
+  <div id="bootIssues"></div>
+</section>
+
+<section id="p-setup" class="panel" hidden>
+  <div id="issuesTop" class="issues"></div>
+  <form id="form" autocomplete="off" novalidate>
+  <fieldset><legend>Transmitting</legend>
+    <label class="check"><input type="checkbox" id="txEnable"> <span>The fox transmits by itself when it is powered without a computer</span></label>
+    <p class="hint">Off: the fox stays silent everywhere. On: it starts its payload about 15 s after power-on, on battery, a charger or a power bank. With a computer on the USB cable the transmitter is always held off.</p>
+    <div data-issue="txEnable"></div>
+  </fieldset>
+  <fieldset id="fpBox"><legend>Field payload</legend>
+    <p class="hint">What the fox sends by itself in normal operation: the payload in its configuration. Choosing one here writes a copy of it to the fox; changing or deleting the saved payload afterwards does not change what the fox sends. Nothing is transmitted from here.</p>
+    <p><b>Saved on the fox:</b> <span id="fpSaved">–</span></p>
+    <details><summary id="fpCount">Its steps</summary><pre id="fpText" class="fptext"></pre></details>
+    <p id="fpRun" role="status"></p>
+    <div class="rfrow"><label class="what" for="fpSel">Use another</label><select id="fpSel" autocomplete="off"><option value="">Keep the current payload</option></select><button type="button" id="fpApply" class="primary" disabled>Save as field payload</button></div>
+    <p id="fpMsg" role="status" class="hint"></p>
+    <p class="hint">To write or change a payload step by step: <button type="button" id="fpEdit" class="link">open the Payload editor</button>.</p>
+  </fieldset>
+  <fieldset><legend>Radio</legend>
+    <label>Frequency (MHz) <input id="fmFreq" inputmode="decimal" maxlength="12"></label><div data-issue="fmFreq"></div>
+    <p class="hint" id="freqHint"></p>
+    <label>Frequency list for rotation <input id="fmFreqList" placeholder="empty = no rotation" maxlength="100"></label><div data-issue="fmFreqList"></div>
+    <label>Seconds per frequency <input id="freqCycleSec" type="number" min="0" max="86400"></label><div data-issue="freqCycleSec"></div>
+    <label>Crystal correction (fmOffset) <input id="fmOffset" inputmode="numeric" maxlength="9"></label><div data-issue="fmOffset"></div>
+    <p class="hint">Set at the factory for this fox. Change it only when you measure the frequency.</p>
+    <div class="only2m">
+      <label>TX frequency offset (Hz) <input id="txOffsetHz" inputmode="numeric" maxlength="6" autocomplete="off"></label><div data-issue="txOffsetHz"></div>
+      <p class="hint">Whole Hz added to every frequency the radio chip is asked for, from -5000 to 5000. <b>0 switches the correction off.</b> The frequency above stays the channel you set and the fox reports. A new fox starts with -520 Hz: one unit was measured 520 Hz high at 145.450 MHz. That is a starting point for this unit, not a calibration: crystals differ, and the receiver you measure with has its own error. To measure, transmit the callsign or a message from the Test page and read the frequency on a receiver or counter, then set this. A saved value is used after the fox restarts; saving transmits nothing.</p>
+      <p class="hint" id="txInfo" role="status"></p>
+    </div>
+  </fieldset>
+  <fieldset><legend>CW and identification</legend>
+    <label>Callsign <input id="idCallsign" maxlength="12" class="upper"></label><div data-issue="idCallsign"></div>
+    <label>Send the callsign every (minutes, 0 = only where the payload says) <input id="idIntervalMin" type="number" min="0" max="60"></label><div data-issue="idIntervalMin"></div>
+    <label>Speed (WPM) <input id="cwWPM" type="number" min="5" max="60"></label><div data-issue="cwWPM"></div>
+    <div class="only2m">
+      <label>Tone (Hz) <input id="cwFreq" inputmode="numeric" maxlength="4"></label><div data-issue="cwFreq"></div>
+      <label>CW volume (%, 0 = carrier without a tone) <input id="cwVolume" type="number" min="0" max="100"></label><div data-issue="cwVolume"></div>
+      <label>MOD volume (1–256) <input id="modVolume" type="number" min="1" max="256"></label><div data-issue="modVolume"></div>
+    </div>
+    <label>Message 1 <input id="cwMessage1" maxlength="200"></label><div data-issue="cwMessage1"></div>
+    <label>Message 2 <input id="cwMessage2" maxlength="200"></label><div data-issue="cwMessage2"></div>
+    <p class="hint">Sent by the payload step <code>cwmsg2</code> and by the Test page. A new fox has <b>VVV VVV TEST</b>: a plain test text (V is three dits and a dah, T one dah, E one dit, S three dits) with word spaces, to judge speed, tone and spacing. <button type="button" class="small" data-suggest="cwMessage2" hidden>Put it in the empty field</button></p>
+    <label>Message 3 <input id="cwMessage3" maxlength="200"></label><div data-issue="cwMessage3"></div>
+    <p class="hint">Sent by <code>cwmsg3</code> and by the Test page. A new fox has <b>MOE MOI MOS MOH MO5</b>: the five ARDF fox identifiers, MO followed by one to five dits. <button type="button" class="small" data-suggest="cwMessage3" hidden>Put it in the empty field</button></p>
+    <p class="hint">An empty message stays empty: the fox never fills one in by itself, and no message is sent unless a payload step or a test asks for it.</p>
+  </fieldset>
+  <fieldset><legend>ARDF slot and schedule</legend>
+    <label>Slot (0 = transmit all the time) <input id="ardfSlot" type="number" min="0" max="60"></label><div data-issue="ardfSlot"></div>
+    <label>Cycle (minutes) <input id="ardfCycleMin" type="number" min="1" max="60"></label><div data-issue="ardfCycleMin"></div>
+    <p class="hint" id="slotHint"></p>
+    <label>Daily window (UTC) <input id="runWindow" placeholder="09:00-17:00, empty = always" maxlength="11"></label><div data-issue="runWindow"></div>
+    <label>Clock at power-on (UTC) <input id="currentTime" placeholder="YYYY-MM-DD HH:MM:SS, empty = none" maxlength="19"></label><div data-issue="currentTime"></div>
+    <p class="hint">The fox has no battery-backed clock. Foxes on the same frequency stay in step when each gets its clock set (Status page) after power-on, shortly before the hunt.</p>
+    <label class="check"><input type="checkbox" id="sleepBetweenSlots"> <span>Check less often between slots (saves battery)</span></label>
+  </fieldset>
+  <fieldset><legend>Battery</legend>
+    <label>Low warning (V, 0 = off) <input id="batLowVolts" inputmode="decimal" maxlength="5"></label><div data-issue="batLowVolts"></div>
+    <label>Cutoff (V, 0 = off) <input id="batCutoffVolts" inputmode="decimal" maxlength="5"></label><div data-issue="batCutoffVolts"></div>
+  </fieldset>
+  <fieldset><legend>USB drive</legend>
+    <label>Show the drive SMARTFOX to the computer
+      <select id="usbDisk"><option value="auto">Only when the computer does not use this web page's link</option><option value="on">Always (the web page then cannot change files)</option><option value="off">Only when asked for</option></select></label>
+    <div data-issue="usbDisk"></div>
+  </fieldset>
+  </form>
+</section>
+
+<section id="p-payload" class="panel" hidden>
+  <fieldset><legend>Saved payloads</legend>
+    <p class="hint">Samples that come with the fox, and payloads you saved on it under a title. Loading one only puts it in the editor below: the fox keeps sending what it has until you choose <b>Save to the fox</b>.</p>
+    <div class="row">
+      <label for="presetSel">Payload</label>
+      <select id="presetSel"></select>
+      <button id="presetLoad">Load into the editor</button>
+      <button id="presetDel" class="danger">Delete</button>
+    </div>
+    <div class="row">
+      <label for="presetTitle">Title</label>
+      <input id="presetTitle" maxlength="40" autocomplete="off">
+      <button id="presetSave">Save the editor's payload under this title</button>
+    </div>
+    <p id="presetMsg" class="hint" role="status"></p>
+    <div id="demoBox" class="notice" hidden><span id="demoMsg"></span> <button id="demoPut" class="small">Put the demo files on the fox</button></div>
+  </fieldset>
+  <div class="split">
+    <div>
+      <div class="buttons" role="tablist" aria-label="Editor">
+        <button id="modeSteps" role="tab" aria-selected="true">Steps</button>
+        <button id="modeAdv" role="tab" aria-selected="false">Advanced (text)</button>
+      </div>
+      <div id="stepsView">
+        <p class="hint">What the fox sends, top to bottom, over and over.</p>
+        <ol id="steps" class="steps"></ol>
+        <div class="row"><label for="addKind">Add a step</label><select id="addKind"></select><button id="addStep">Add</button></div>
+      </div>
+      <div id="advView" hidden>
+        <p class="hint">One command per line. <span id="cmdHelp"></span> Everything typed here is kept as typed; the Steps view shows the same lines.</p>
+        <textarea id="payload" rows="18" spellcheck="false" aria-label="Payload text"></textarea>
+      </div>
+      <div data-issue="payload"></div>
+      <fieldset id="payRf" class="rfbox" hidden><legend>Transmit this payload</legend>
+        <p class="hint">The payload saved on the fox, transmitted for real, as an RF test: the same warning and STOP as on the Test page. <b>Play full payload once</b> sends one whole pass, from the first step to the last, and ends when the payload is through. There is no time to set: the fox works out how long the pass takes and ends it itself only if a step fails to finish (a fault, and it says so). Messages, callsign, speed and frequency are the ones the fox is running now.</p>
+        <p id="payRfStatus" class="txstate" role="status">TX off</p>
+        <p class="buttons"><button id="payRfFull" class="danger" disabled>Play full payload once</button> <button id="payRfStop" class="stop" disabled>STOP</button></p>
+        <p id="payRfMsg" role="status"></p>
+      </fieldset>
+    </div>
+    <div><h3>One pass <span id="planTotal" class="tag"></span></h3><ol id="plan" class="plan"></ol><div id="payloadIssues" class="issues"></div>
+      <p class="hint">To hear a payload on the air: save it under a title above, then choose it on the <b>Test</b> page. The fox's own configuration is not changed by that.</p>
+    </div>
+  </div>
+</section>
+
+<section id="p-files" class="panel" hidden>
+  <p class="hint">16-bit mono WAV, RTTTL ringtones and ProTracker MOD files for <code>play</code> and <code>random</code>. <b>Play</b> lets you hear a file in this browser, through this computer's loudspeaker: it is read from the fox and decoded here. It transmits nothing and starts no test on the fox. <span id="fileRfHint" hidden><b>Transmit</b> sends that one file once, to its end, for real on <b id="fileRfFreq">–</b> MHz, so that it can be heard on a receiver; it plays nothing in this browser and changes nothing on the fox.</span></p>
+  <div class="meter"><div id="fsBar"></div></div><p class="hint" id="fsText"></p>
+  <p><label class="filebtn">Add a file<input type="file" id="upload" accept=".wav,.rtttl,.rtx,.mod"></label> <span id="upMsg" class="hint"></span></p>
+  <fieldset id="fileRf" class="rfbox" hidden><legend>On the radio</legend>
+    <p id="fileRfStatus" class="txstate" role="status">TX off</p>
+    <p class="buttons"><button id="fileRfStop" class="stop" disabled>STOP</button></p>
+    <p id="fileRfMsg" class="hint" role="status"></p>
+  </fieldset>
+  <p id="pvMsg" class="hint" role="status"></p>
+  <table id="files"><thead><tr><th>Name</th><th>Size</th><th>In this browser / on the radio</th></tr></thead><tbody></tbody></table>
+</section>
+
+<section id="p-test" class="panel" hidden>
+  <p id="rfNo" class="notice" hidden></p>
+  <fieldset id="rfBox" class="rfbox" hidden><legend>RF test</legend>
+    <p><span id="rfWho"></span> A test started <b>here</b> transmits for real on <b id="rfFreq">–</b> MHz. It ends by itself when what it sends is through, when you press STOP, when this page is closed or reloaded, or when the computer is unplugged or goes to sleep.</p>
+    <p id="rfStatus" class="txstate" role="status">TX off</p>
+    <p class="buttons"><button id="rfStop" class="stop" disabled>STOP</button></p>
+    <div class="rfrow"><span class="what">Callsign</span><span class="val" id="rfCall">–</span><button data-rftest="id" class="danger" disabled>Transmit callsign</button></div>
+    <div class="rfrow"><span class="what">Message 1</span><span class="val" id="rfM1">–</span><button data-rftest="cwmsg1" class="danger" disabled>Transmit message 1</button></div>
+    <div class="rfrow"><span class="what">Message 2</span><span class="val" id="rfM2">–</span><button data-rftest="cwmsg2" class="danger" disabled>Transmit message 2</button></div>
+    <div class="rfrow"><span class="what">Message 3</span><span class="val" id="rfM3">–</span><button data-rftest="cwmsg3" class="danger" disabled>Transmit message 3</button></div>
+    <div class="rfrow"><label class="what" for="rfPay">Test payload</label><select id="rfPay" autocomplete="off"></select><button data-rftest="payload" id="rfPayFull" class="danger" disabled>Play full payload once</button></div>
+    <p class="hint"><b>Play full payload once</b>: one whole pass, first step to last, ending when the payload is through.</p>
+    <p id="rfPayWhy" class="hint"></p>
+    <p id="rfMsg" role="status"></p>
+    <p id="rfDid" class="hint" role="status" hidden></p>
+    <p id="rfFault" class="rffault" hidden>The radio chip did not confirm that its output is off. No RF tests until the fox has been restarted. If a carrier is still measured: keep the antenna or dummy load connected and remove power (USB and battery).</p>
+    <p class="hint">Callsign and messages are those of the configuration the fox is running (after saving changes, restart the fox first). Every test here is sent to its own end, once: there is no time to set. The fox works out beforehand how long it takes and watches each step; it cuts a test short only when a step does not finish (a fault, reported as one), and STOP ends it at any moment. Choosing a payload changes nothing, and testing one changes neither the fox's configuration nor the saved payloads. Morse, tones, pauses and (2 m) audio files that are on the fox are sent; a payload with a frequency change (<code>freq</code>), telephone tones or a file that is missing is not sent at all, and the page says why. While an RF test runs the fox serves nothing but its status and STOP.</p>
+    <p class="hint">Do not press the BOOTSEL or reset button during an RF test: with the processor held in its boot ROM nothing can switch the transmitter off. The stop that always works is removing power.</p>
+  </fieldset>
+</section>
+
+<section id="p-system" class="panel" hidden>
+  <fieldset><legend>Backup</legend>
+    <p class="buttons"><a class="button" id="export" href="/api/config.txt" download="config.txt">Download config.txt</a>
+    <label class="filebtn">Load a config.txt…<input type="file" id="import" accept=".txt,text/plain"></label></p>
+    <p class="hint" id="importMsg">A loaded file is checked and shown on the Setup and Payload pages. Nothing changes on the fox until you save. Audio files are downloaded one by one on the Audio files page.</p>
+  </fieldset>
+  <fieldset><legend>Fox</legend>
+    <p class="buttons"><button id="restart">Restart the fox</button> <button id="usbdisk">Give the drive SMARTFOX to the computer</button></p>
+    <p class="hint">Serial number <b id="sSerial">–</b> · chip <b id="sChip">–</b> · free memory <b id="sHeap">–</b> · band from <b id="sBandSrc">–</b></p>
+  </fieldset>
+  <fieldset><legend>Firmware update</legend>
+    <p class="hint">This page cannot change the firmware. To update: unplug the fox, hold its button through the small hole, plug it in, release: the computer shows a drive <b>RPI-RP2</b>. Drag the new <code>.uf2</code> file onto it. Settings and audio files are kept. Download config.txt above first, to be sure.</p>
+  </fieldset>
+</section>
+</main>
+
+<footer id="savebar" hidden>
+  <span id="saveMsg"></span>
+  <span class="buttons"><button id="revert">Discard changes</button> <button id="save" class="primary">Save to the fox</button></span>
+</footer>
+<div id="antModal" class="modal" hidden>
+  <div class="modalbox" role="alertdialog" aria-modal="true" aria-labelledby="antTitle" aria-describedby="antText">
+    <h2 id="antTitle">Before you transmit</h2>
+    <p id="antText">Connect a suitable antenna before transmitting. On a bench, use a correctly rated 50 Ω dummy load instead.</p>
+    <p class="hint">Closing this message starts nothing. The fox transmits from this page only when you press a “Transmit” or “Play full payload once” button on the Test, Payload or Audio files page, each time.</p>
+    <p class="buttons"><button id="antOk" class="primary" type="button">I understand</button></p>
+  </div>
+</div>
+<script src="preview.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

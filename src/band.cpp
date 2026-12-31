@@ -40,3 +40,5 @@ void bandBegin() {
 }
 
 BandMode bandDetected() { return detected; }
+bool bandForced() { return flagged; }
+bool bandStrapLow() { return gp17Low; }

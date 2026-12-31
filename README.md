@@ -7,7 +7,7 @@ At boot the firmware auto-detects the hardware:
 - 80M PCB → HF CW mode (Si5351 direct keying, 8 mA drive, no VCXO, no audio playback)
 - 2M PCB → VHF FM mode (VCXO modulation, 2 mA drive, sidetone-keyed CW, WAV / RTTTL / MOD playback)
 
-The `config.txt` written on first boot is tailored to the detected band (different default frequency, offset, payload). You can also override detection via a hidden CLI command — see [Developer overrides](#-developer-overrides).
+The `config.txt` written on first boot is tailored to the detected band (different default frequency, offset, payload). You can also override detection with a command on the serial CLI, which `help` lists — see [Developer overrides](#-developer-overrides).
 
 When ordered, your SmartFOX comes with the **latest firmware pre-installed**.
 
@@ -23,11 +23,51 @@ YouTube [Playlist](https://www.youtube.com/watch?v=93If1xDU2ds&list=PL2neu3pWcZx
 
 When powered on, the SmartFOX executes a predefined sequence of audio, tones, CW/Morse messages, and actions — all configurable via a simple text file.
 
-When plugged into your computer via USB-C, the device shows up as a **USB mass storage drive** labeled `SMARTFOX`. Edit `config.txt` with any text editor. On 2M hardware you can also drop **WAV files**, **RTTTL ringtone files**, and **ProTracker MOD files** onto the drive — they become playable by name or via random selection.
+Everything the fox sends is described in one text file, `config.txt`. From firmware 2.0 you set it up in a web browser: see [Web setup](#-web-setup-firmware-20). The USB drive `SMARTFOX` and the serial CLI of earlier firmware are still there, for recovery and for computers where the web page does not come up.
 
-While the drive is mounted by a host, the firmware pauses TX automatically (`[usb] drive mounted by host — TX paused`) and resumes on eject (`[usb] drive unmounted — TX resumed`). You can still trigger a test run manually from the serial CLI with `payload`.
+On 2M hardware the fox also plays **WAV files**, **RTTTL ringtone files**, and **ProTracker MOD files**, by name or picked at random.
 
 Every boot the firmware also sweeps and deletes macOS metadata (`.DS_Store`, `._*`, `.Trashes/`, `.fseventsd/`, `.Spotlight-V100/` …) so the drive stays clean and `random *.wav` never accidentally picks up a `._foo.wav` AppleDouble stub.
+
+---
+
+## 🌐 Web setup (firmware 2.0)
+
+> **Status: release candidate.** Firmware 2.0 builds and passes its tests on a computer. It has **not yet been run on a SmartFOX**. Until that is done and written down in [docs/web-setup.md](docs/web-setup.md), treat everything in this section as designed, not as proven on your computer.
+
+1. Plug the fox into a computer with a USB-C **data** cable.
+2. The fox appears as a USB network adapter (and a serial port). Wait about 20 seconds.
+3. Open **http://10.73.80.1/** in any browser. (`http://smartfox-2m.local/` for a 2M fox and `http://smartfox-80m.local/` for an 80M fox lead there, where the computer resolves `.local` names. The numeric address always works.)
+
+Nothing is installed and nothing goes over the internet: the page is served by the fox itself, over the USB cable only. The link has no gateway and no DNS, so the computer keeps using its normal network for everything else.
+
+The page has: status (RF state, frequency, battery, clock, schedule), setup with checks for the fox's band, a payload editor with a step-by-step preview, audio file upload/download (2M), **Play/Stop** for each audio file (played by the browser on the computer, never transmitted), and next to it **Transmit/Stop transmitting** (2M, regular firmware: that one file, once, for real on the fox's frequency, so it can be heard on a receiver), an **RF test** panel (callsign, a message, or one full pass of a payload per press; each is sent to its own end, with STOP, and with no time to type in; see [docs/web-setup.md](docs/web-setup.md#rf-tests-on-the-test-page-200-rc7-tested-on-a-computer-not-on-a-fox)), and backup/restore of `config.txt`. When it opens, the page sets the fox's clock from the computer if it is unset or off.
+
+**Payload page.** A new fox starts with a short payload that needs no files (2M: carrier, message 1, callsign, 20 s pause; 80M: message 1, callsign, pauses), on 145.450 MHz or 3.580 MHz, with transmitting off. The page edits the payload as a list of **steps** (add, delete, move up/down, each with its own fields and its own error text); **Advanced (text)** shows the same payload as text and keeps everything as typed. Payloads can be **saved on the fox under a title** (up to 12, in `/presets/` on its drive) and loaded back later. Loading one only fills the editor: the fox changes what it sends when you press **Save to the fox**, never before. **Setup, Field payload** shows which payload the fox has saved and loaded, and can put a copy of a sample or a saved payload there in one step.
+
+On 2M the sample **Audio demo** plays one RTTTL, one WAV and one MOD file: `demo.rtttl`, `demo.wav`, `demo.mod` (10 KB together, generated by `tools/make_demo_audio.py`, original to this project). A drive made by this firmware gets them; on an older drive the page says which are missing and offers to put them there. It never replaces a file of the same name.
+
+Operating systems (expected; each still to be confirmed on a fox): Linux, macOS, Windows 11 and Windows 10 use their built-in USB network (CDC-NCM) driver. If the web page does not come up, the fox shows the `SMARTFOX` drive after about 20 seconds instead, and `config.txt` can be edited there as before.
+
+### 🛑 When the fox transmits
+
+Firmware 2.0 keeps the transmitter off unless all of this is true:
+
+| Condition | Why |
+| --- | --- |
+| 15 s have passed since power-on | time to plug in a computer without transmitting |
+| No computer is talking to the fox over USB (and none was in the last 10 s) | a fox on a desk is being set up, not hunted |
+| `txEnable: true` in `config.txt` (Setup page: *The fox transmits by itself*) | a new or reset fox is silent until you say so |
+| The frequency is inside the 80 m or 2 m band | a typo must not put a carrier anywhere else |
+| The battery is above the cutoff | as before |
+
+The header of the web page and the `rf` CLI command say which of these is holding the transmitter off.
+
+A fox updated from firmware 1.x with its old `config.txt` (no `txEnable` line) keeps transmitting on battery as it did. **Changed from 1.x:** the carrier no longer comes on at power-on, and it stays off the whole time a computer is connected, not only while the drive is mounted.
+
+To transmit with a computer attached (bench work on a dummy load), use `arm <seconds>` on the serial CLI: at most 600 s, it ends by itself, also in the middle of a command. The web page cannot arm; on its Test page one press sends the callsign, one message or one pass of a payload once, to its end (STOP ends it sooner).
+
+**Started on battery, alone.** A fox with a valid `config.txt`, `txEnable: true`, a payload and a battery above the cutoff, powered with no computer on its USB socket, starts its payload 15 s after power-on. Later only if you set it so: a run window (`runWindow`, needs the clock) or an ARDF slot (`ardfSlot`; without a set clock the slots count from power-on). The carrier comes on when the schedule opens and not before, and it is off again when the slot or the window closes, in the middle of a message or a file if need be. Unplugged from a computer while running, it starts 10 s after the computer was last seen. The bench firmwares (`+rfinhibit`, `+rfmanual`) never start by themselves: for the field, install the regular `pico` firmware.
 
 ---
 
@@ -43,13 +83,13 @@ Every boot the firmware also sweeps and deletes macOS metadata (`.DS_Store`, `._
   - SOS pattern on fatal error
 - **Red LED** – charging indicator (lit while charging, off when full)
 
-The battery watchdog is **debounced** (needs 3 consecutive below-threshold readings before the hard cutoff fires) and **sanity-clamped** (readings outside 1.0–6.0 V are treated as "floating pin / wrong divider" and skipped). Each check prints `[bat] reading: X.XX V` on serial so you can calibrate against a multimeter.
+The battery watchdog takes a reading every 30 s, also in the middle of a long payload or an RF test. It is **debounced** (needs 3 consecutive below-threshold readings before the hard cutoff fires) and **sanity-clamped** (readings outside 1.0–6.0 V are treated as "floating pin / wrong divider" and skipped). Readings are printed as `[bat] reading: X.XX V` on serial so you can calibrate against a multimeter.
 
 ---
 
 ## 🛠 Configuration – `config.txt`
 
-All settings live in `/config.txt` on the USB drive. Delete it and eject to regenerate a fresh default for the detected band. If the filesystem itself is corrupted, the firmware prints `formatting (5s to abort via reset)...` on serial before auto-reformatting — giving you a window to pull power if you didn't intend that.
+All settings live in `/config.txt` on the fox's drive. The web page reads and writes this file; you can also edit it by hand on the `SMARTFOX` drive. Firmware 2.0 adds two keys, `txEnable` (see [When the fox transmits](#-when-the-fox-transmits)) and `usbDisk` (`auto`, `on` or `off`: when the computer gets the drive), and keeps a copy of the settings as `config.bak`: the ones it last started with, or saved itself after that. Delete `config.txt` and eject to regenerate a fresh default for the detected band (with `txEnable: false`); the settings from before are then in `config.old`. **If the drive cannot be read at power-on, firmware 2.0 does not format it.** It changes nothing, does not transmit, shows the error pattern on the LED and says why on the serial port (`status`) and on the web page. Recovery is in [docs/provisioning.md](docs/provisioning.md#when-the-drive-cannot-be-read). (Firmware 1.x formatted the drive by itself in this case, and so lost everything on it.) Only a fox whose drive area is completely empty, as on a new board, gets a new drive made automatically.
 
 ### Default `config.txt` (2M)
 
@@ -60,6 +100,9 @@ fmFreq: "145.450"
 # comma list e.g. "145.450,145.550" enables rotation; empty = no rotation
 fmFreqList: ""
 fmOffset: "30000"
+# Whole Hz added to every frequency asked of the radio chip, -5000 to 5000.
+# This unit's own correction: measure it, then set it. 0 = none.
+txOffsetHz: -520
 # 0 = no rotation, else seconds per freq in fmFreqList
 freqCycleSec: 0
 
@@ -67,10 +110,12 @@ freqCycleSec: 0
 cwWPM: 24
 cwFreq: "750"
 # CW tone volume 0-100 (% of max). Lower if your receiver crackles.
+# 0 = no tone at all: the carrier only.
 cwVolume: 100
-cwMessage1: "VVV de ON6URE  LOCATOR IS JO20cw  PWR IS 32mW  ANT IS A NAGOYA MINI VERTICAL"
-cwMessage2: ""
-cwMessage3: ""
+cwMessage1: "MOE"
+# Not sent by the default payload; for the Test page. New foxes only.
+cwMessage2: "VVV VVV TEST"
+cwMessage3: "MOE MOI MOS MOH MO5"
 
 # Legal callsign ID watchdog (0 = disabled)
 idCallsign: "ON6URE"
@@ -93,17 +138,7 @@ payload: |
   signal
   cwmsg1
   wait 1
-  homing 8
-  wait 1
-  random *.rtttl
-  wait 1
-  random *.wav
-  wait 1
-  cw0
-  wait 2
-  cw1
-  wait 1
-  cwmsg1
+  id
   nosignal
   wait 20
 ```
@@ -120,9 +155,9 @@ freqCycleSec: 0
 
 # CW (carrier is keyed directly on HF — no sidetone / volume settings)
 cwWPM: 24
-cwMessage1: "VVV de ON6URE  QRP CW BEACON ON 80M"
-cwMessage2: ""
-cwMessage3: ""
+cwMessage1: "MOE"
+cwMessage2: "VVV VVV TEST"
+cwMessage3: "MOE MOI MOS MOH MO5"
 
 idCallsign: "ON6URE"
 idIntervalMin: 10
@@ -163,8 +198,8 @@ Hardware is fixed: VSYS sensed on **ADC** through a **100 kΩ / 100 kΩ** resist
 
 Standard 1S LiPo thresholds:
 
-- `batLowVolts: 3.5` — CW "LOBAT" alert every check, LED double-blink
-- `batCutoffVolts: 3.0` — shuts down CLK0 permanently; device reboots into error state
+- `batLowVolts: 3.5` — LED double-blink, and CW "LOBAT" once, in the fox's own slot (outside it the alert waits for the next one)
+- `batCutoffVolts: 3.0` — the transmitter goes off and stays off until the fox is switched off and on; LED error pattern. A fox that is in its slot at that moment says "LOBAT CUT" first; outside its slot it goes silent without a word
 
 ---
 
@@ -195,6 +230,8 @@ Each line in `payload:` is one step. Lines starting with `#` are comments. Block
 | `ring` / `busy` / `congestion` | PSTN-style tones                                |
 | `pwm`                          | Legacy — plays `/sample.wav`                    |
 
+Morse right after a `tone`, a `homing` or an audio file (`play`, `random`, `pwm`) waits a word space, as it does after `cw1`. A file that itself ends in that much silence adds none.
+
 On 80M hardware these commands are skipped with `[80M] skipping audio/signal cmd: <cmd>` on serial — so pasting a 2M payload into an 80M drive still runs the CW parts cleanly.
 
 ### Files on the USB drive (2M only)
@@ -212,7 +249,7 @@ On 80M hardware these commands are skipped with `[80M] skipping audio/signal cmd
 
 | Command                        | Effect                                                        |
 | ------------------------------ | ------------------------------------------------------------- |
-| `cw0` / `cw1`                  | Key-up / key-down (manual)                                    |
+| `cw0` / `cw1`                  | Key-up / key-down (manual); Morse after it waits a word space |
 | `cwmsg1` / `cwmsg2` / `cwmsg3` | Send `cwMessageN`                                             |
 | `cwmsg`                        | Alias for `cwmsg1` (back-compat)                              |
 | `id`                           | Send `idCallsign` now (also auto-fires every `idIntervalMin`) |
@@ -238,7 +275,9 @@ Example file (`nokia.rtttl`):
 Nokia:d=4,o=5,b=180:8e6,8d6,f#,g#,8c#6,8b,d,e,8b,8a,c#,e,a
 ```
 
-Both `.rtttl` and `.rtx` (RTX extended dialect with loops and styles) are supported. Parsing is handled by [ArminJo/PlayRtttl](https://github.com/ArminJo/PlayRtttl) so you get full format coverage including flats, German-H, default-tempo/duration/octave, and loop counts.
+Since 2.0.0-rc.18 the notes are sent as sine tones through the same audio path as WAV files (before: a square wave), and a file may hold several tunes, one a line.
+
+Both `.rtttl` and `.rtx` (RTX extended dialect with loops and styles) are supported. The fox reads both with its own code: sharps, dots, octaves, pauses, and the default duration, octave and tempo. Loops and styles in an `.rtx` file are ignored, and flats and the German H are not read (write them as sharps and as `b`).
 
 ---
 
@@ -256,7 +295,9 @@ ffmpeg -i input.mp3 -ac 1 -ar 44100 -sample_fmt s16 output.wav
 
 ## 🎹 Tracker music — MOD (2M only)
 
-Drop any **ProTracker `.mod`** file onto the USB drive and play it with `play song.mod`. The file is loaded into RAM and rendered at 22050 Hz mono via [micromod](https://github.com/martincameron/micromod), so file size is limited by the free heap (~200 KB practical ceiling on RP2040).
+Drop any **ProTracker `.mod`** file onto the USB drive and play it with `play song.mod`. The file is loaded into RAM (since 2.0.0-rc.18 in its parts, not as one block) and rendered at 22050 Hz mono via [micromod](https://github.com/martincameron/micromod), so file size is limited by the free heap: about 170 KB on the web firmware, about 200 KB on the classic one. Since 2.0.0-rc.19 a larger MOD can be played from the drive, for now only where nothing is transmitted (a test without RF, `play` with a computer attached) and in the manual-RF bench firmware: see [docs/mod-from-the-drive.md](docs/mod-from-the-drive.md). `modstat` on the serial port tells how the last MOD was played.
+
+A song may last 15 minutes. One that goes on longer, or that jumps back for ever, is refused when it is uploaded and before it is played (since 2.0.0-rc.20).
 
 **Where to find MOD files:**
 
@@ -265,7 +306,7 @@ Drop any **ProTracker `.mod`** file onto the USB drive and play it with `play so
 
 A nice reference track that plays cleanly on the SmartFOX is [_"Quest for Fortune" by Hoffman / Triad_](https://modarchive.org/index.php?request=view_by_moduleid&query=61156).
 
-Only plain 4‑channel ProTracker MODs are supported (no XM/S3M/IT, no tremolo/vibrato effects). Update `micromod_set_gain()` in [src/mod.cpp](src/mod.cpp) if a particular track sounds too quiet or distorted (default 256 — near the clipping ceiling; drop to 128 if you hear crunch).
+MODs with up to 16 channels are supported (no XM/S3M/IT), including their tremolo and vibrato effects. If a track sounds too quiet or distorted, change `modVolume` (Setup, *MOD volume*; 1–256, default 32; twice the number is twice as loud). Up to 64 the six tunes in `data/` play without clipping. Above that their loudest moments are too much for the player's 16 bits and are heard as crunch: about 0.5–5 % of the samples at 128, 8–24 % at 256.
 
 ---
 
@@ -273,7 +314,7 @@ Only plain 4‑channel ProTracker MODs are supported (no XM/S3M/IT, no tremolo/v
 
 All audio on pin 15 goes through a single PWM slice — tones, CW sidetone, WAV, MOD, pots. Between two audible events the pin is parked at **50 % duty at 100 kHz** (inaudible, same average DC as during a tone), so the FM modulator never sees a step change. The tail click that used to appear at the end of WAV / tone / homing is gone.
 
-On 2M only, the `cwVolume` setting (0–100 %) further reduces CW sidetone amplitude by lowering the PWM duty cycle away from 50 %. Useful if your receiver crackles on the loudest CW transitions — try `cwVolume: 50` first.
+On 2M only, the `cwVolume` setting (0–100 %, 0 = no tone) further reduces CW sidetone amplitude by lowering the PWM duty cycle away from 50 %. Useful if your receiver crackles on the loudest CW transitions — try `cwVolume: 50` first.
 
 ---
 
@@ -284,7 +325,8 @@ While the SmartFOX is connected via USB-CDC, a live command line is available (1
 | Command                                             | Effect                                                                  |
 | --------------------------------------------------- | ----------------------------------------------------------------------- |
 | `help`                                              | Band-aware command listing                                              |
-| `status`                                            | Summary (freq, ARDF slot, wall clock, battery, temp, shouldTx)          |
+| `status`                                            | Summary (version, serial number, chip id, band, why the transmitter is on or off, freq, ARDF slot, wall clock, battery, temp, shouldTx) |
+| `!id` / `!id set <serial>` / `!id clear`            | The fox's serial number: show it, store it (once), remove it. See [docs/provisioning.md](docs/provisioning.md) |
 | `ls`                                                | List files on the drive with sizes                                      |
 | `freq [MHz]`                                        | Without arg: print current freq. With arg: retune CLK0 live.            |
 | `play <file>` / `random <*.ext>` / `tone <hz> <ms>` | Same as payload (carrier auto on/off). **2M only**                      |
@@ -295,13 +337,22 @@ While the SmartFOX is connected via USB-CDC, a live command line is available (1
 | `msg <1\|2\|3> <text>`                              | Set `cwMessageN` in RAM (no echo, not persisted)                        |
 | `signal` / `nosignal`                               | Toggle carrier manually. **2M only**                                    |
 | `id`                                                | Send callsign ID now                                                    |
-| `slot <0..5>`                                       | Change ARDF slot live (0 = continuous)                                  |
+| `slot <0..5>`                                       | Change ARDF slot at once (0 = continuous; up to `ardfCycleMin`), until the next start; `slot` alone shows it |
 | `bat` / `temp`                                      | Print sensor readings to serial                                         |
 | `time`                                              | Print current UTC wall clock                                            |
 | `settime <ts>`                                      | Set wall clock (EPOCH / ISO 8601 / RFC 822/1036/1123/2822/3339)         |
-| `payload`                                           | Run the configured payload once (manual trigger while drive is mounted) |
-| `formatdisk`                                        | Wipe the filesystem (3 s warning, then reboots — everything gone)       |
+| `payload`                                           | Run the configured payload once (without RF unless armed)               |
+| `rf`                                                | Why the transmitter is on or held off                                   |
+| `arm <seconds>` / `disarm`                          | Allow RF with a computer attached, 1–600 s. Dummy load or licensed antenna only |
+| `txenable <on\|off>`                                | Fox transmits by itself: saved in `config.txt`, applies after `reboot`  |
+| `check`                                             | Check `config.txt` and list problems                                    |
+| `usbdisk`                                           | Hand the `SMARTFOX` drive to the computer (eject there to restart)      |
+| `bootloader`                                        | Restart into UF2 update mode; `config.txt` and files are kept           |
+| `formatdisk yes`                                    | Wipe the filesystem (3 s warning, then reboots — everything gone)       |
+| `initdisk`                                          | Only when the drive could not be read at power-on: explains, then `initdisk ERASE` makes a new empty drive |
 | `reboot`                                            | Software reset                                                          |
+
+With a computer attached, `play`, `tone`, `cw`, `cwmsg`, `id`, `signal` and `payload` run **without RF** (LED and internal audio only) and say so, until you `arm`. A command that began without RF stays without RF to its end; one that is transmitting is cut off when the time of `arm` is up.
 
 The CLI echoes what you type and handles backspace, so it works as a real shell. Newline is added automatically after `cw`, `cwmsg`, and `id` so long CW messages don't leave you without a prompt.
 
@@ -311,7 +362,7 @@ The CLI echoes what you type and handles backspace, so it works as a real shell.
 
 Set `ardfSlot` to 1..5 and `ardfCycleMin` (default 5) to run as a proper ARDF fox. The fox transmits for 60 seconds in its assigned slot, then stays silent until the cycle comes around again. Multiple foxes can be placed on the same frequency as long as they use different slots.
 
-For synchronised foxes, seed the wall clock once per fox via `currentTime` in `config.txt` (e.g. `"2026-04-21 09:00:00"`) before deploying. Without a seed, slot timing uses seconds since boot.
+For synchronised foxes, seed the wall clock once per fox via `currentTime` in `config.txt` (e.g. `"2026-04-21 09:00:00"`) before deploying. Without a seed, slot timing counts from power-on; the clock you seed is taken as the time at power-on too.
 
 ---
 
@@ -325,20 +376,24 @@ Set `runWindow` to limit TX to certain hours, e.g. `"09:00-17:00"`. Outside the 
 
 **Pre‑built UF2 files are attached to every [GitHub release](https://github.com/Guru-RF/SmartFOX/releases).** You don't need to build the firmware yourself — grab `smartfox-vX.Y.Z.uf2` from the latest release's **Assets** section.
 
-There are two ways to enter UF2 bootloader mode: software (via `config.txt`) or hardware (via the reset button).
+A UF2 update replaces the program only. The drive with `config.txt`, the audio files and `force80.flag` is in a separate part of the flash and is not touched, in either direction between 1.x and 2.0. Keep a copy of `config.txt` anyway (web page: *Backup & system → Download config.txt*, or copy it from the `SMARTFOX` drive).
 
-### Method A — software trigger (config file)
+Two UF2 files are built: `smartfox-*.uf2` (with the web page) and `smartfox-classic-*.uf2` (no USB network: serial CLI and USB drive only, as in 1.x, with all memory free for MOD files). Either can be installed over the other.
 
-Easiest path when the device is already mounting as `SMARTFOX` and the firmware is running.
+A third build, `pico_bench` (version `…+rfinhibit`), is the web firmware with the transmitter output locked off in the firmware itself. It is for the first start of a fox on the bench and is not published as a release file.
 
-1. Open `config.txt` on the `SMARTFOX` drive
-2. Replace its contents with the single word `firmwareupdate`
-3. Save the file
-4. **Eject or safely remove** the `SMARTFOX` drive
-5. The device will reboot into **UF2 bootloader mode** and appear as a drive named `RPI-RP2`
-6. Drag the downloaded `smartfox-*.uf2` file onto the `RPI-RP2` drive
-7. The firmware will update and reboot automatically
-   ✅ Your configuration (`config.txt`) remains untouched
+There are three ways to enter UF2 bootloader mode. **Method B needs no working firmware and is the one to use when in doubt.**
+
+### Method A — from running firmware
+
+- Firmware 2.0: type `bootloader` on the serial CLI, **or** create an empty file named `firmwareupdate.txt` on the `SMARTFOX` drive and eject. `config.txt` is not involved.
+- Any firmware: replace the contents of `config.txt` with the single word `firmwareupdate`, save, and eject the drive.
+
+  ⚠️ **This destroys your settings on firmware 1.x.** You have just overwritten `config.txt` yourself, and 1.x then deletes the file; after the update the fox starts with the default configuration. (Earlier versions of this README said the configuration "remains untouched" for this method. That was wrong.) Copy `config.txt` to your computer first. Firmware 2.0 restores the settings from `config.bak` when it sees this trigger: the ones it last started with, or saved after that on the web page or with `txenable`. After a [reset to the default](#-restoring-default-configuration) it keeps the default. It does not know an edit of `config.txt` on the drive that it has not started with yet. After such an edit, eject the drive and let the fox start once before you use this trigger. If the fox refuses the edit (`status` and the web page say why), correct it first: until then the trigger brings back the settings from before it. They come back with transmitting off if the refused `config.txt` says `txEnable: false`.
+
+The device reboots into **UF2 bootloader mode** and appears as a drive named `RPI-RP2`. Drag the `smartfox-*.uf2` file onto it; the fox restarts by itself.
+
+If firmware 2.0 cannot clear the trigger, it does not go into update mode, because nobody could remove the trigger from there. The fox starts without transmitting, shows the LED error pattern and says why in `status` and on the web page. This happens when the drive is too full to restore `config.txt`, when `config.bak` is larger than 16 KB, or when the file with the trigger is read-only. Once there is room on the drive, the next start restores the settings and goes into update mode.
 
 ### Method B — hardware reset button (recovery)
 
@@ -351,7 +406,9 @@ Use this if the device doesn't enumerate, the filesystem is corrupted, or you ju
 5. The device boots straight into UF2 bootloader mode and appears as `RPI-RP2`
 6. Drag the downloaded `smartfox-*.uf2` file onto `RPI-RP2`
 7. The firmware will update and reboot automatically
-   ✅ Your configuration (`config.txt`) remains untouched
+   ✅ `config.txt`, audio files and `force80.flag` are not touched by this method
+
+There is no firmware update over the web page.
 
 ### Nuking the FAT filesystem (factory wipe)
 
@@ -371,9 +428,15 @@ If `config.txt` or the FAT partition is so badly corrupted that even Method B + 
 If you want to build your own firmware, you need [PlatformIO](https://platformio.org/install) (`pip install platformio`):
 
 ```bash
-pio run -e pico                 # build firmware → .pio/build/pico/firmware.uf2
+pio run -e pico                 # firmware with web page → .pio/build/pico/firmware.uf2
+pio run -e pico_classic         # firmware without USB network → .pio/build/pico_classic/firmware.uf2
+pio run -e pico_bench           # bench firmware, cannot transmit → .pio/build/pico_bench/firmware.uf2
 pio run -e pico -t upload       # build + flash via USB (device must be in UF2 mode)
+test/host/run.sh                # tests on your computer, no fox needed (g++)
+test/host/run.sh sim            # + a simulated fox: .pio/host/foxsim 2m 8073, then http://127.0.0.1:8073/
 ```
+
+The web page lives in `web/` and is packed into the firmware by `tools/build_web.py` during the build.
 
 Every push to `main` and every tag is also built automatically via GitHub Actions (`.github/workflows/build.yml`). Pushing a tag like `v1.2.3` triggers an attached UF2 on the matching release.
 
@@ -383,18 +446,22 @@ Every push to `main` and every tag is also built automatically via GitHub Action
 
 Delete `config.txt` from the `SMARTFOX` drive and eject. On next boot the firmware writes a fresh default file for whichever band it detected (2M or 80M). Other files on the drive (WAVs, RTTTLs, MODs) are left alone.
 
-If you want a completely clean start, use `formatdisk` from the serial CLI — it wipes the whole filesystem, then reboots and regenerates the default `config.txt`.
+The settings from before the reset stay on the drive as `config.old`. To use them again, copy that file to `config.txt` and eject. If there was a `config.old` already, it gets a number: `config-1.old`, `config-2.old` and so on.
+
+If you want a completely clean start, use `formatdisk yes` from the serial CLI — it wipes the whole filesystem, then reboots and regenerates the default `config.txt`.
 
 ---
 
 ## 🛠 Developer overrides
 
-For testing 80M firmware behaviour on 2M hardware (or vice versa), two **hidden** serial-CLI commands let you override the GP17-based band detection. They're not listed in `help`:
+For testing 80M firmware behaviour on 2M hardware (or vice versa), two serial-CLI commands let you override the GP17-based band detection. `help` lists the one that applies, as `force80M` on a 2M fox and as `unforce80M` on an 80M fox:
 
 | Command                       | Effect                                                                                                                                                                                                                    |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `force80`                     | Creates `/force80.flag` on the drive, wipes `config.txt`, reboots. On next boot the band detector returns `BAND_80M` regardless of GP17, so the 80M default config is written (3.580 MHz, HF CW keying, minimal payload). |
-| `unforce80` (alias `force2m`) | Removes `/force80.flag`, wipes `config.txt`, reboots. Band then falls back to whatever GP17 reports.                                                                                                                      |
+| `force80`                     | Creates `/force80.flag` on the drive, sets `config.txt` aside as `config-2m.old` (1.x deleted it) and `config.bak` as `config.old`, reboots. On next boot the band detector returns `BAND_80M` regardless of GP17, so the 80M default config is written (3.580 MHz, HF CW keying, minimal payload). |
+| `unforce80` (alias `force2m`) | Removes `/force80.flag`, sets `config.txt` aside as `config-80m.old` and `config.bak` as `config.old`, reboots. Band then falls back to whatever GP17 reports.                                                                                             |
+
+`force80.flag` survives firmware updates and is never removed by the web page.
 
 Internally the firmware picks the Si5351 init path and CW keying mechanism purely by the configured `fmFreq` value:
 
@@ -410,12 +477,14 @@ So if you want to force a specific mode without touching GP17 or the force flag,
 - One firmware, two bands: auto-detects 2M (VHF FM sidetone CW) vs 80M (HF direct-keyed CW) via GP17
 - 1S 3.7 V LiPo with USB-C charging, debounced + sanity-clamped low-battery watchdog
 - Blue status LED with distinct patterns for boot / idle / TX / low-bat / off-schedule / error
-- USB Mass Storage drive for drop-in `.wav`, `.rtttl`, `.mod`, and config editing
+- Web setup page served by the fox over USB (firmware 2.0, pending hardware validation); no app, no driver, no internet
+- Transmitter held off at power-on, with a computer attached, and until enabled
+- USB Mass Storage drive for drop-in `.wav`, `.rtttl`, `.mod`, and config editing (fallback and recovery)
 - Auto-cleanup of macOS metadata every boot (no more `.Trashes` filling the drive)
 - Live serial CLI with filename-style `ls`, freq query/retune, per-slot CW message editing, wall-clock set, manual payload trigger, and `formatdisk`
 - ARDF slot scheduler with UTC-epoch wall clock, optional `runWindow`, and frequency rotation
 - Legal callsign ID watchdog injects between payload steps at a configured interval
-- Plays WAV audio, RTTTL ringtones (incl. `.rtx` with loops/styles), and ProTracker MOD tracker music
+- Plays WAV audio, RTTTL ringtones (also `.rtx`, whose loops and styles are ignored), and ProTracker MOD tracker music
 - PSTN-style ring/busy/congestion tones, homing warbler, arbitrary tones
 - Nested `repeat`/`end` blocks and `random *.ext` selection in payloads
 - Click-free audio engine on pin 15 (single PWM slice, inaudible idle, adjustable `cwVolume`)
@@ -426,7 +495,7 @@ So if you want to force a specific mode without touching GP17 or the force flag,
 
 ## 📃 License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](LICENSE). Code from other projects and their licenses are listed in [THIRD-PARTY.md](THIRD-PARTY.md).
 
 ---
 

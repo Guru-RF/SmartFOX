@@ -1,3 +1,4 @@
+#pragma once
 #include <Arduino.h>
 
 struct ScheduleConfig {
@@ -13,6 +14,9 @@ struct ScheduleConfig {
 
 void schedulerBegin(const ScheduleConfig &cfg, void (*setFreqHzFn)(uint64_t hz));
 void schedulerTick();
+// Another ARDF slot from now on, until the fox is restarted; 0: no slots.
+void schedulerSetSlot(int slot);
+int schedulerSlot();
 bool schedulerShouldTx();
 bool schedulerIDDue();
 void schedulerNoteIDSent();

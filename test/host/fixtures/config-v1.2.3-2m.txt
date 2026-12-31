@@ -1,0 +1,62 @@
+# SmartFOX 2M — VHF FM beacon (145 MHz band)
+# RF
+fmFreq: "145.450"
+# comma list e.g. "145.450,145.550" enables rotation; empty = no rotation
+fmFreqList: ""
+fmOffset: "30000"
+# 0 = no rotation, else seconds per freq in fmFreqList
+freqCycleSec: 0
+
+# CW (sidetone-keyed over FM carrier)
+cwWPM: 24
+cwFreq: "750"
+# CW tone volume 0-100 (% of max). Lower if your receiver crackles.
+cwVolume: 100
+# MOD playback gain (micromod). 256 = unity. 64 = no-distortion for
+# 4-channel MODs, 32 or less for 8-channel. Lower if playback clips.
+modVolume: 32
+cwMessage1: "VVV de ON6URE  LOCATOR IS JO20cw  PWR IS 32mW  ANT IS A NAGOYA MINI VERTICAL"
+cwMessage2: ""
+cwMessage3: ""
+
+# Legal callsign ID watchdog (0 = disabled)
+idCallsign: "ON6URE"
+idIntervalMin: 10
+
+# ARDF: 0 = continuous TX, 1..5 = which slot in the cycle
+ardfSlot: 0
+ardfCycleMin: 5
+
+# Schedule (RTC seeded once at boot from currentTime)
+runWindow: ""
+currentTime: ""
+
+# Battery watchdog (1S 3.7 V LiPo) — set both to 0 to disable.
+batLowVolts: 3.5
+batCutoffVolts: 3.0
+sleepBetweenSlots: true
+
+# Payload commands:
+#   signal | nosignal | wait <s>
+#   play <file.wav|file.rtttl|file.mod> | random *.wav | random *.rtttl
+#   tone <hz> <ms> | homing <s> | freq <MHz>
+#   repeat <n> ... end
+#   cwmsg1 | cwmsg2 | cwmsg3 | cw0 | cw1 | id | temp | bat
+#   ring | busy | congestion | pwm
+payload: |
+  signal
+  cwmsg1
+  wait 1
+  homing 8
+  wait 1
+  random *.rtttl
+  wait 1
+  random *.wav
+  wait 1
+  cw0
+  wait 2
+  cw1
+  wait 1
+  cwmsg1
+  nosignal
+  wait 20

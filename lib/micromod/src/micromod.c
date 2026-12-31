@@ -21,9 +21,12 @@ struct instrument {
 
 struct channel {
 	struct note note;
-	unsigned short period, porta_period;
+	/* SmartFOX 2.0.0-rc.20: ampl, the channel's level, in 16 bits. With the
+	   volume at its most (64) it is twice the gain, up to 512 for the fox's
+	   setting: in 8 bits a gain of 128 or more came round to a low level. */
+	unsigned short period, porta_period, ampl;
 	unsigned long sample_offset, sample_idx, step;
-	unsigned char volume, panning, fine_tune, ampl, mute;
+	unsigned char volume, panning, fine_tune, mute;
 	unsigned char id, instrument, assigned, porta_speed, pl_row, fx_count;
 	unsigned char vibrato_type, vibrato_phase, vibrato_speed, vibrato_depth;
 	unsigned char tremolo_type, tremolo_phase, tremolo_speed, tremolo_depth;
@@ -46,7 +49,10 @@ static const unsigned char sine_table[] = {
 };
 
 static signed char *module_data;
-static unsigned char *pattern_data, *sequence;
+static unsigned char *sequence;
+/* SmartFOX 2.0.0-rc.18: one pointer per pattern, so that a module need not
+   be one block of memory (micromod_initialise_parts). */
+static unsigned char *pattern_ptr[ 128 ];
 static long song_length, restart, num_patterns, num_channels;
 static struct instrument instruments[ 32 ];
 
@@ -55,6 +61,12 @@ static long pattern, break_pattern, row, next_row, tick;
 static long speed, pl_count, pl_channel, random_seed;
 
 static struct channel channels[ MAX_CHANNELS ];
+
+/* SmartFOX 2.0.0-rc.19: an instrument whose sample is not in memory
+   (samples[ n ] == 0 in micromod_initialise_parts) is read through this
+   function, a piece at a time (micromod_set_sample_source). */
+static micromod_sample_source *sample_source;
+static long sample_fault, sample_trace;
 
 static long calculate_num_patterns( signed char *module_header ) {
 	long num_patterns, order_entry, pattern;
@@ -359,6 +371,7 @@ static long sequence_row( void ) {
 	long song_end, chan_idx, pat_offset;
 	long effect, param;
 	struct note *note;
+	unsigned char *pattern_data;
 	song_end = 0;
 	if( next_row < 0 ) {
 		break_pattern = pattern + 1;
@@ -374,7 +387,8 @@ static long sequence_row( void ) {
 	row = next_row;
 	next_row = row + 1;
 	if( next_row >= 64 ) next_row = -1;
-	pat_offset = ( ( sequence[ pattern ] & 0x7F ) * 64 + row ) * num_channels * 4;
+	pattern_data = pattern_ptr[ sequence[ pattern ] & 0x7F ];
+	pat_offset = row * num_channels * 4;
 	for( chan_idx = 0; chan_idx < num_channels; chan_idx++ ) {
 		note = &channels[ chan_idx ].note;
 		note->key  = ( pattern_data[ pat_offset ] & 0xF ) << 8;
@@ -418,7 +432,13 @@ static void resample( struct channel *chan, short *buf, long offset, long count 
 	unsigned long llen = instruments[ chan->instrument ].loop_length;
 	unsigned long lep1 = instruments[ chan->instrument ].loop_start + llen;
 	signed char *sdat = instruments[ chan->instrument ].sample_data;
-	short ampl = buf && !chan->mute ? chan->ampl : 0;
+	/* SmartFOX 2.0.0-rc.19: 'held' is the sample in memory, or 0 when it is
+	   read through sample_source. In a trace (micromod_trace_audio) only
+	   those are walked; the others are skipped as for buf == 0. */
+	signed char *held = sdat;
+	const signed char *piece;
+	unsigned long pfirst, pend, pcount;
+	short ampl = ( buf || ( sample_trace && !held ) ) && !chan->mute ? chan->ampl : 0;
 	short lamp = ampl * ( 127 - chan->panning ) >> 5;
 	short ramp = ampl * chan->panning >> 5;
 	while( buf_idx < buf_end ) {
@@ -438,7 +458,27 @@ static void resample( struct channel *chan, short *buf, long offset, long count 
 		if( lamp || ramp ) {
 			/* Only mix to end of current loop. */
 			if( epos > lep1 ) epos = lep1;
-			if( lamp && ramp ) {
+			if( !held ) {
+				/* SmartFOX 2.0.0-rc.19: the piece of the sample that holds
+				   this position; mix to its end and ask again. The
+				   statements that mix are the ones below, unchanged. */
+				pfirst = pend = 0;
+				piece = sample_source ? sample_source( chan->instrument, sidx >> FP_SHIFT, &pfirst, &pend, sample_trace ) : 0;
+				if( !piece || pend <= ( sidx >> FP_SHIFT ) || pfirst > ( sidx >> FP_SHIFT ) ) {
+					/* Not read: nothing is mixed in its place. The caller
+					   asks micromod_sample_fault() and stops. */
+					sample_fault = 1;
+					break;
+				}
+				sdat = (signed char *) piece;
+				if( epos > ( pend << FP_SHIFT ) ) epos = pend << FP_SHIFT;
+			}
+			if( sample_trace ) {
+				/* As many steps as the loops below take; nothing is mixed. */
+				pcount = sidx < epos ? ( epos - sidx + step - 1 ) / step : 0;
+				sidx += pcount * step;
+				buf_idx += pcount << 1;
+			} else if( lamp && ramp ) {
 				/* Mix both channels. */
 				while( sidx < epos ) {
 					ampl = sdat[ sidx >> FP_SHIFT ];
@@ -476,6 +516,8 @@ const char* micromod_get_version( void ) {
 	Calculate the length in bytes of a module file given the 1084-byte header.
 	Returns -1 if the data is not recognised as a module.
 */
+static long initialise( signed char *data, unsigned char **patterns, signed char **samples, long sampling_rate );
+
 long micromod_calculate_mod_file_len( signed char *module_header ) {
 	long length, numchan, inst_idx;
 	numchan = calculate_num_channels( module_header );
@@ -493,8 +535,40 @@ long micromod_calculate_mod_file_len( signed char *module_header ) {
 	Returns -2 if the sampling rate is less than 8000hz.
 */
 long micromod_initialise( signed char *data, long sampling_rate ) {
+	signed char *samples[ 32 ];
+	long sample_data_offset, inst_idx, pat_idx, numchan;
+	numchan = calculate_num_channels( data );
+	if( numchan <= 0 ) {
+		num_channels = 0;
+		return -1;
+	}
+	for( pat_idx = 0; pat_idx < 128; pat_idx++ )
+		pattern_ptr[ pat_idx ] = (unsigned char *) data + 1084 + pat_idx * 64 * numchan * 4;
+	sample_data_offset = 1084 + calculate_num_patterns( data ) * 64 * numchan * 4;
+	samples[ 0 ] = data;
+	for( inst_idx = 1; inst_idx < 32; inst_idx++ ) {
+		samples[ inst_idx ] = data + sample_data_offset;
+		sample_data_offset += unsigned_short_big_endian( data, inst_idx * 30 + 12 ) * 2;
+	}
+	return initialise( data, 0, samples, sampling_rate );
+}
+
+/*
+	SmartFOX 2.0.0-rc.18. As micromod_initialise(), for a module that is held
+	in separate blocks: the 1084-byte header, one block of 64 * channels * 4
+	bytes per pattern (patterns[ n ] for every pattern number the sequence
+	table names), and one block per instrument 1..31 holding its sample
+	(samples[ n ]; not looked at for an instrument of length 0, and never
+	read when no audio is asked for, as by micromod_calculate_song_duration()).
+	The arrays are read here; the blocks must stay until the module is done with.
+*/
+long micromod_initialise_parts( signed char *header, unsigned char **patterns, signed char **samples, long sampling_rate ) {
+	return initialise( header, patterns, samples, sampling_rate );
+}
+
+static long initialise( signed char *data, unsigned char **patterns, signed char **samples, long sampling_rate ) {
 	struct instrument *inst;
-	long sample_data_offset, inst_idx;
+	long inst_idx, pat_idx;
 	long sample_length, volume, fine_tune, loop_start, loop_length;
 	num_channels = calculate_num_channels( data );
 	if( num_channels <= 0 ) {
@@ -504,13 +578,16 @@ long micromod_initialise( signed char *data, long sampling_rate ) {
 	if( sampling_rate < 8000 ) return -2;
 	module_data = data;
 	sample_rate = sampling_rate;
+	sample_source = 0;
+	sample_fault = sample_trace = 0;
 	song_length = module_data[ 950 ] & 0x7F;
 	restart = module_data[ 951 ] & 0x7F;
 	if( restart >= song_length ) restart = 0;
 	sequence = (unsigned char *) module_data + 952;
-	pattern_data = (unsigned char *) module_data + 1084;
 	num_patterns = calculate_num_patterns( module_data );
-	sample_data_offset = 1084 + num_patterns * 64 * num_channels * 4;
+	if( patterns )
+		for( pat_idx = 0; pat_idx < 128; pat_idx++ )
+			pattern_ptr[ pat_idx ] = pat_idx < num_patterns ? patterns[ pat_idx ] : 0;
 	for( inst_idx = 1; inst_idx < 32; inst_idx++ ) {
 		inst = &instruments[ inst_idx ];
 		sample_length = unsigned_short_big_endian( module_data, inst_idx * 30 + 12 ) * 2;
@@ -534,8 +611,7 @@ long micromod_initialise( signed char *data, long sampling_rate ) {
 		}
 		inst->loop_start = loop_start << FP_SHIFT;
 		inst->loop_length = loop_length << FP_SHIFT;
-		inst->sample_data = module_data + sample_data_offset;
-		sample_data_offset += sample_length;
+		inst->sample_data = samples[ inst_idx ];
 	}
 	c2_rate = ( num_channels > 4 ) ? 8363 : 8287;
 	gain = ( num_channels > 4 ) ? 32 : 64;
@@ -572,15 +648,28 @@ void micromod_get_string( long instrument, char *string ) {
 
 /*
 	Returns the total song duration in samples at the current sampling rate.
+	SmartFOX 2.0.0-rc.20: a song can go round for ever (pattern loops on two
+	channels that restart each other), and the count of one that does never
+	came back. Now -1 is returned when the song has no end within 'most'
+	samples. 'stop', when not 0, is called every 32 ticks of the song; when it
+	returns non-zero the count ends there with -2.
 */
-long micromod_calculate_song_duration( void ) {
-	long duration, song_end;
+long micromod_calculate_song_duration( long most, long ( *stop )( void ) ) {
+	long duration, song_end, ticks;
 	duration = 0;
 	if( num_channels > 0 ) {
 		micromod_set_position( 0 );
-		song_end = 0;
+		song_end = ticks = 0;
 		while( !song_end ) {
+			if( tick_len > most - duration ) {
+				duration = -1;
+				break;
+			}
 			duration += tick_len;
+			if( stop && ( ++ticks & 31 ) == 0 && stop() ) {
+				duration = -2;
+				break;
+			}
 			song_end = sequence_tick();
 		}
 		micromod_set_position( 0 );
@@ -666,4 +755,36 @@ void micromod_get_audio( short *output_buffer, long count ) {
 		offset += remain;
 		count -= remain;
 	}
+}
+
+/*
+	SmartFOX 2.0.0-rc.19. Samples that are not in memory: an instrument given
+	as samples[ n ] == 0 to micromod_initialise_parts() is read through
+	'source' while it is mixed. Set after micromod_initialise_parts(), which
+	clears it.
+*/
+void micromod_set_sample_source( micromod_sample_source *source ) {
+	sample_source = source;
+	sample_fault = 0;
+}
+
+/*
+	SmartFOX 2.0.0-rc.19. Not zero once a piece of a sample was not given
+	by the source: from then on what micromod_get_audio() made is not the
+	song, and the caller stops.
+*/
+long micromod_sample_fault( void ) {
+	return sample_fault;
+}
+
+/*
+	SmartFOX 2.0.0-rc.19. As micromod_get_audio() for 'count' samples, but
+	nothing is mixed: the source is asked (with trace not zero) for exactly
+	the pieces that mixing those samples asks for, in the same order, and
+	the replay moves on as it does when it plays.
+*/
+void micromod_trace_audio( long count ) {
+	sample_trace = 1;
+	micromod_get_audio( 0, count );
+	sample_trace = 0;
 }

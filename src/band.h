@@ -1,3 +1,4 @@
+#pragma once
 #include <Arduino.h>
 
 enum BandMode { BAND_2M, BAND_80M };
@@ -9,5 +10,7 @@ enum BandMode { BAND_2M, BAND_80M };
 void bandBegin();
 BandMode bandDetected();
 bool bandForceFlagPresent();
+bool bandForced();   // /force80.flag was present at start
+bool bandStrapLow(); // GP17 was low at start
 void bandWriteForceFlag();
 void bandRemoveForceFlag();

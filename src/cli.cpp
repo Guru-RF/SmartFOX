@@ -1,6 +1,16 @@
+#include "txfreq.h"
 #include "cli.h"
 #include "band.h"
+#include "config.h"
 #include "cw.h"
+#include "device.h"
+#include "ident.h"
+#include "net.h"
+#include "mod.h"
+#include "numfmt.h"
+#include "rfgate.h"
+#include "storage.h"
+#include "version.h"
 #include "payload.h"
 #include "pots.h"
 #include "pwm.h"
@@ -10,30 +20,6 @@
 #include <FatFS.h>
 
 extern Si5351 si5351;
-extern struct Config {
-  String fmFreq;
-  String fmFreqList;
-  String fmOffset;
-  int cwWPM;
-  String cwFreq;
-  int cwVolume;
-  int modVolume;
-  String cwMessage;
-  String cwMessage1;
-  String cwMessage2;
-  String cwMessage3;
-  String idCallsign;
-  String payload;
-  int ardfSlot;
-  int ardfCycleMin;
-  int idIntervalMin;
-  int freqCycleSec;
-  String runWindow;
-  String currentTime;
-  float batLowVolts;
-  float batCutoffVolts;
-  bool sleepBetweenSlots;
-} config;
 
 static String buf;
 
@@ -236,28 +222,92 @@ static void help() {
   if (!is80)
     Serial.println(F("  signal | nosignal    - toggle CLK0 output"));
   Serial.println(F("  id                   - send callsign ID now"));
-  Serial.println(F("  slot <0..5>          - change ARDF slot live (0=off)"));
+  Serial.println(F("  slot [n]             - print the ARDF slot, or change it until the next start (0=off)"));
   Serial.println(F("  time                 - print current UTC wall clock"));
   Serial.println(F("  settime <timestamp>  - set the wall clock"));
   Serial.println(F("                         accepts EPOCH | ISO8601 | RFC 822/1036/1123/2822/3339"));
   Serial.println(F("  payload              - run the configured payload once"));
   Serial.println(F("  status               - print state summary"));
-  Serial.println(F("  formatdisk           - WIPE the USB drive and reboot"));
+  Serial.println(F("  modstat              - how the MOD played last was played (memory, drive reads, sink)"));
+  Serial.println(F("  !id                  - the fox's serial number, or 'none'"));
+  Serial.println(F("  !id set <serial>     - store it, once (1-24 of A-Z 0-9 -); USB serial number from the next start"));
+  Serial.println(F("  !id clear            - remove it"));
+  Serial.println(F("  rf                   - why the transmitter is on or held off"));
+  Serial.println(F("  arm <seconds>        - allow RF with a computer attached, at most 600 s"));
+  Serial.println(F("  disarm               - end 'arm' now"));
+  Serial.println(F("  txenable <on|off>    - fox transmits by itself (saved in config.txt)"));
+  Serial.println(F("  check                - check config.txt"));
+  Serial.println(F("  usbdisk              - hand the drive SMARTFOX to the computer"));
+  Serial.println(F("  bootloader           - restart into UF2 update mode (config kept)"));
+  Serial.println(F("  formatdisk yes       - WIPE the USB drive and reboot"));
+  if (storageOwner() == STORAGE_NONE)
+    Serial.println(F("  initdisk             - the drive could not be used: make a new one (asks first)"));
   Serial.println(F("  reboot               - software reset"));
   if (is80)
     Serial.println(F("  unforce80M           - revert to GP17-detected band, reboot"));
   else
     Serial.println(F("  force80M             - force 80M mode for older boards"));
   Serial.println(F("                         (no GP17 detect); persists across"));
-  Serial.println(F("                         reboots and rewrites config.txt"));
+  Serial.println(F("                         reboots; config.txt is set aside and"));
+  Serial.println(F("                         a default for the other band written"));
+}
+
+static void rfLine() {
+  RfState s = rfPolicy().state();
+  Serial.print(F("rf:      "));
+  Serial.print(rfStateText(s));
+  if (s == RF_ARMED_BENCH) {
+    Serial.print(F(" ("));
+    Serial.print(rfPolicy().benchLeftMs(millis()) / 1000);
+    Serial.print(F(" s left)"));
+  }
+  Serial.println();
+}
+
+static void checkConfig() {
+  String text;
+  if (!storageReadConfig(text)) {
+    Serial.println(F("config.txt cannot be read (is the drive with the computer?)"));
+    return;
+  }
+  Config c;
+  configDefaults(c, bandDetected(), false);
+  configParse(text.c_str(), c);
+  ConfigIssues is;
+  bool ok = configValidate(c, bandDetected(), is);
+  for (size_t i = 0; i < is.size(); i++) {
+    Serial.print(is[i].level == ISSUE_ERROR ? F("  ERROR ") : (is[i].level == ISSUE_WARN ? F("  warn  ") : F("  info  ")));
+    Serial.print(is[i].key);
+    Serial.print(F(": "));
+    Serial.println(is[i].text);
+  }
+  Serial.println(ok ? F("config.txt: ok") : F("config.txt: has errors"));
 }
 
 static void status() {
+  Serial.println(F("SmartFOX " SMARTFOX_VERSION));
+  Serial.print(F("serial:  "));
+  Serial.println(identSerial()[0] ? identSerial() : "none");
+  Serial.print(F("chip:    "));
+  Serial.println(identChip());
+  Serial.print(F("band:    "));
+  Serial.println(identBand());
+  rfLine();
+  netPrintStatus(Serial);
+  Serial.print(F("drive:   "));
+  Serial.println(storageOwner() == STORAGE_FOX ? F("with the fox") : (storageOwner() == STORAGE_COMPUTER ? F("with the computer (eject to restart)") : F("NOT USABLE - nothing was changed; 'initdisk' explains")));
+  Serial.print(F("heap:    "));
+  Serial.print(rp2040.getFreeHeap());
+  Serial.println(F(" bytes free"));
+  for (size_t i = 0; i < foxBootIssues().size(); i++) {
+    Serial.print(F("config:  "));
+    Serial.println(foxBootIssues()[i].text);
+  }
   Serial.print(F("freq:    "));
   Serial.print(config.fmFreq);
   Serial.println(F(" MHz"));
   Serial.print(F("ardf:    slot="));
-  Serial.print(config.ardfSlot);
+  Serial.print(schedulerSlot());
   Serial.print(F(" cycleMin="));
   Serial.println(config.ardfCycleMin);
   Serial.print(F("id:      "));
@@ -279,6 +329,45 @@ static void status() {
   Serial.println(F(" C"));
 }
 
+// A command that keys the transmitter is one run of the RF gate (rfgate.h):
+// when RF ends in the middle of it (the time of "arm" is up, the battery is at
+// its cutoff), the carrier is off at once and the command ends there, whatever
+// it was in the middle of. Between sendBegin() and sendEnd().
+// Whoever types it wants it now: the slot and the run window do not count, as in
+// a test from the web page. (Before 2.0.0-rc.20 "payload", "id", "tone", "play"
+// and "random" sent nothing while those were closed, without a word.)
+// Not "signal": it leaves the carrier on, on purpose, for as long as "arm"
+// lasts.
+// A fox that is on its own again does what its schedule says. The computer is
+// gone by then, so the line was typed before that: one that still runs without RF
+// ends there and does not cost the fox its slot; one that has its turn only then
+// is sent inside the slot and the window, like everything that fox sends.
+static bool typedMayGoOn() { return !rfPolicy().autonomous() || (!rfWithoutRf() && schedulerShouldTx()); }
+
+static void sendBegin() {
+  rfRunBegin(typedMayGoOn);
+  payloadIgnoreSchedule(true);
+}
+
+static void sendEnd() {
+  if (foxAbort()) {
+    Serial.print(F("(stopped: "));
+    Serial.print(rfExitWanted() != FOX_EXIT_NONE ? "the fox is about to restart" : rfStateText(rfPolicy().state()));
+    Serial.println(F(")"));
+  }
+  payloadIgnoreSchedule(false);
+  rfRunEnd();
+}
+
+// One line of the payload language, with the carrier on for as long as it takes.
+static void sendLine(const String &line) {
+  sendBegin();
+  radioSignal();
+  runPayload(line.c_str());
+  radioNoSignal();
+  sendEnd();
+}
+
 static void exec(String line) {
   line.trim();
   if (line.length() == 0)
@@ -288,6 +377,12 @@ static void exec(String line) {
   String head = sp < 0 ? line : line.substring(0, sp);
   String arg = sp < 0 ? String() : line.substring(sp + 1);
   arg.trim();
+
+  // The provisioning bench. The answer is one line (ident.h).
+  if (head == "!id" || head == "!ID") {
+    identCommand(arg, Serial);
+    return;
+  }
 
   // On 80M (HF CW) hardware there is no PWM audio path, so these commands
   // have no effect. Refuse them loudly so users aren't surprised.
@@ -300,9 +395,77 @@ static void exec(String line) {
     }
   }
 
+  // Commands that key the transmitter run without RF while it is held off.
+  if (head == "play" || head == "random" || head == "tone" || head == "pots" || head == "cw" ||
+      head == "cwmsg" || head == "signal" || head == "id" || head == "payload") {
+    rfGateTick();
+    if (!rfPolicy().outputAllowed()) {
+      Serial.print(F("("));
+      Serial.print(rfStateText(rfPolicy().state()));
+      Serial.println(F(" - running without RF; 'arm <seconds>' to transmit)"));
+    }
+  }
+
   if (head == "help" || head == "?") {
     help();
+  } else if (head == "rf") {
+    rfGateTick();
+    rfLine();
+  } else if (head == "arm") {
+    long sec = arg.toInt();
+    if (sec < 1 || sec > 600) {
+      Serial.println(F("arm <seconds>: 1 to 600. The transmitter may then key with the computer attached."));
+      Serial.println(F("Only with a dummy load or an antenna you are licensed to use."));
+    } else {
+      // Only while a computer is there (2.0.0-rc.20). This line may have waited behind a
+      // long command and have its turn when the computer has gone: what ends "arm" at the
+      // unplugging (rfpolicy.cpp) was over by then, and it lasted its whole time, up to ten
+      // minutes, with txEnable off and outside the slot as well. Not hostSeen(): that still
+      // counts the computer as there for ten seconds after it went.
+      rfGateTick();
+      if (!rfUsbHostActive())
+        Serial.println(F("not armed: a computer must be attached, and awake."));
+      else if (rfPolicy().armBench(millis(), (uint32_t)sec * 1000UL) == 0)
+        Serial.println(F("arm does not exist in this bench firmware: RF only during an RF test from the web page."));
+      rfGateTick();
+      rfLine();
+    }
+  } else if (head == "disarm") {
+    rfPolicy().disarm();
+    radioNoSignal();
+    rfGateTick();
+    rfLine();
+  } else if (head == "txenable") {
+    if (arg != "on" && arg != "off") {
+      Serial.print(F("txEnable is "));
+      Serial.println(config.txEnable ? F("on") : F("off"));
+    } else {
+      String err;
+      if (foxSetTxEnable(arg == "on", err))
+        Serial.println(F("saved in config.txt - 'reboot' to apply"));
+      else {
+        Serial.print(F("not saved: "));
+        Serial.println(err);
+      }
+    }
+  } else if (head == "check") {
+    checkConfig();
+  } else if (head == "usbdisk") {
+    String err;
+    if (storageHandToComputer(err))
+      Serial.println(F("the computer has the drive now; eject it there and the fox restarts"));
+    else
+      Serial.println(err);
+  } else if (head == "bootloader") {
+    Serial.println(F("restarting into UF2 update mode (config.txt and files are kept)..."));
+    Serial.flush();
+    delay(300);
+    foxExit(FOX_EXIT_BOOTSEL);
   } else if (head == "ls") {
+    if (!storageMine()) {
+      Serial.println(F("the computer holds the SMARTFOX drive"));
+      return;
+    }
     Dir d = FatFS.openDir("/");
     uint32_t count = 0, total = 0;
     while (d.next()) {
@@ -311,16 +474,22 @@ static void exec(String line) {
       total += sz;
       count++;
       Serial.print("  ");
-      if (sz < 1024)
+      // (no "%f": the firmware's printf has no floating point, numfmt.h)
+      char num[16];
+      if (sz < 1024) {
         Serial.printf("%6u B  ", (unsigned)sz);
-      else if (sz < 1024 * 1024)
-        Serial.printf("%6.1f KB ", sz / 1024.0f);
-      else
-        Serial.printf("%6.2f MB ", sz / 1048576.0f);
+      } else if (sz < 1024 * 1024) {
+        fmtFixed(num, sizeof(num), sz / 1024.0, 1);
+        Serial.printf("%6s KB ", num);
+      } else {
+        fmtFixed(num, sizeof(num), sz / 1048576.0, 2);
+        Serial.printf("%6s MB ", num);
+      }
       Serial.println(name);
     }
-    Serial.printf("%lu file%s, %.1f KB total\n", (unsigned long)count,
-                  count == 1 ? "" : "s", total / 1024.0f);
+    char tot[16];
+    fmtFixed(tot, sizeof(tot), total / 1024.0, 1);
+    Serial.printf("%lu file%s, %s KB total\n", (unsigned long)count, count == 1 ? "" : "s", tot);
     Serial.println();
   } else if (head == "bat") {
     Serial.print(readBattery(), 3);
@@ -334,10 +503,12 @@ static void exec(String line) {
       Serial.println(F(" MHz"));
     } else {
       double mhz = arg.toFloat();
-      if (mhz > 0) {
+      if (mhz > 0 && !freqInAnyBand(mhz)) {
+        Serial.println(F("freq: outside the 80 m and 2 m bands"));
+      } else if (mhz > 0 && !rfHwTune(mhzTextToCentiHz(arg))) {
+        Serial.println(F("freq: with the correction this would be asked for outside the band"));
+      } else if (mhz > 0) {
         config.fmFreq = arg;
-        uint64_t hz = (uint64_t)(mhz * 1e8);
-        si5351.set_freq(hz, SI5351_CLK0);
         Serial.print(F("freq -> "));
         Serial.print(mhz, 4);
         Serial.println(F(" MHz"));
@@ -345,25 +516,13 @@ static void exec(String line) {
         Serial.println(F("freq: bad value"));
       }
     }
-  } else if (head == "play") {
-    radioSignal();
-    String mini = "play " + arg;
-    runPayload(mini.c_str());
-    radioNoSignal();
-  } else if (head == "random") {
-    radioSignal();
-    String mini = "random " + arg;
-    runPayload(mini.c_str());
-    radioNoSignal();
-  } else if (head == "tone") {
-    radioSignal();
-    String mini = "tone " + arg;
-    runPayload(mini.c_str());
-    radioNoSignal();
+  } else if (head == "play" || head == "random" || head == "tone") {
+    sendLine(head + " " + arg);
   } else if (head == "pots") {
     String sub = arg;
     sub.trim();
     if (sub == "ring" || sub == "busy" || sub == "congestion") {
+      sendBegin();
       radioSignal();
       if (sub == "ring")
         ring(3);
@@ -373,21 +532,26 @@ static void exec(String line) {
         congestion(15);
       audioIdle();
       radioNoSignal();
+      sendEnd();
     } else
       Serial.println(F("pots: ring | busy | congestion"));
   } else if (head == "cw") {
     if (arg.length()) {
-      cwSetVolume(config.cwVolume > 0 ? config.cwVolume : 100);
-      radioSignal();
-      int wpm = config.cwWPM > 0 ? config.cwWPM : 24;
-      cw_string_proc(arg.c_str(), config.cwFreq.toInt(), 1200 / wpm);
+      sendBegin();
+      radioText(arg);
       radioNoSignal();
       Serial.println();
+      sendEnd();
     }
   } else if (head == "cwmsg") {
     int slot = arg.length() ? arg.toInt() : 1;
+    sendBegin();
+    bool wasOn = rfCarrierWanted();
     radioCwMsg(slot);
+    if (!wasOn) // 2 m: the message ends, and with it the carrier it was sent on
+      radioNoSignal();
     Serial.println();
+    sendEnd();
   } else if (head == "msg") {
     // msg <slot>          → print current value of cwMessageN
     // msg <slot> <text>   → store new value (RAM only), no echo
@@ -419,8 +583,10 @@ static void exec(String line) {
   } else if (head == "nosignal") {
     radioNoSignal();
   } else if (head == "id") {
+    sendBegin();
     runPayload("id");
     Serial.println();
+    sendEnd();
   } else if (head == "time") {
     Serial.println(formatEpoch(schedulerWallEpoch()));
   } else if (head == "settime") {
@@ -438,19 +604,69 @@ static void exec(String line) {
     }
   } else if (head == "payload") {
     Serial.println(F("running payload..."));
+    sendBegin();
+    // 2 m: the carrier is on when the payload starts, as in the field (main.cpp),
+    // so one without "signal" is heard. Not on 80 m: there it is the key.
+    if (cwKeying() == CW_KEY_TONE)
+      radioSignal();
     runPayload(config.payload.c_str());
     radioNoSignal();
+    sendEnd();
     Serial.println(F("payload done"));
   } else if (head == "slot") {
-    config.ardfSlot = arg.toInt();
-    Serial.print(F("ardfSlot -> "));
-    Serial.println(config.ardfSlot);
-    Serial.println(F("(restart for full re-arm)"));
+    // The scheduler's own setting, at once. config.txt is not touched.
+    const int last = config.ardfCycleMin > 0 ? config.ardfCycleMin : 5;
+    long n;
+    if (arg.length() == 0) {
+      Serial.print(F("ardfSlot is "));
+      Serial.println(schedulerSlot());
+    } else if (!parseInteger(arg, n) || n < 0 || n > last) {
+      Serial.print(F("slot: 0 (off) to "));
+      Serial.print(last);
+      Serial.println(F(", the minutes of the cycle"));
+    } else {
+      config.ardfSlot = (int)n;
+      schedulerSetSlot((int)n);
+      Serial.print(F("ardfSlot -> "));
+      Serial.println(schedulerSlot());
+      Serial.println(F("(in use now, until the next start; save it in config.txt to keep it)"));
+    }
   } else if (head == "status") {
     status();
+  } else if (head == "modstat") {
+    // What the MOD played last did (2.0.0-rc.19): figures only.
+    modPrintStats(Serial);
+  } else if (head == "initdisk") {
+    if (storageOwner() != STORAGE_NONE) {
+      Serial.println(F("initdisk is for a fox whose drive could not be used at start-up. This drive works."));
+    } else if (arg != "ERASE") {
+      Serial.print(F("drive: "));
+      Serial.println(storageBootText(storageBootResult()));
+      Serial.println(F("initdisk makes a new empty drive. Whatever is in the drive's flash now -"));
+      Serial.println(F("settings, audio files, the 80 m override - is gone for good afterwards."));
+      Serial.println(F("First save the whole flash with the fox in BOOTSEL mode (docs/provisioning.md)."));
+      Serial.println(F("Then, to go ahead, type: initdisk ERASE"));
+    } else {
+      Serial.println(F("initdisk: making a new drive..."));
+      Serial.flush();
+      radioNoSignal(); // "signal" left on would stay on for as long as this takes
+      bool ok = storageInitialize();
+      Serial.println(ok ? F("done - restarting") : F("failed - nothing usable; see 'status'"));
+      Serial.flush();
+      delay(500);
+      if (ok)
+        foxExit(FOX_EXIT_RESTART);
+    }
+  } else if (head == "formatdisk" && arg != "yes") {
+    Serial.println(F("formatdisk erases config.txt and every audio file. Type: formatdisk yes"));
   } else if (head == "formatdisk") {
+    if (!storageMine()) {
+      Serial.println(F("the computer holds the SMARTFOX drive"));
+      return;
+    }
     Serial.println(F("formatdisk: wiping filesystem in 3s..."));
     Serial.flush();
+    radioNoSignal(); // as for initdisk
     delay(3000);
     FatFS.end();
     if (FatFS.format())
@@ -459,27 +675,40 @@ static void exec(String line) {
       Serial.println(F("format FAILED, rebooting anyway..."));
     Serial.flush();
     delay(200);
-    rp2040.reboot();
+    foxExit(FOX_EXIT_RESTART);
   } else if (head == "reboot") {
     Serial.println(F("rebooting..."));
     delay(100);
-    rp2040.reboot();
+    foxExit(FOX_EXIT_RESTART);
   } else if (head == "force80M" || head == "force80") {
     // Pin /force80.flag on FatFS (persists across reboots), wipe config.txt
     // so the 80M default is written on next boot, then reboot. For boards
-    // without the GP17 band-detect strap.
-    Serial.println(F("force80M: writing /force80.flag, clearing config, rebooting..."));
+    // without the GP17 band-detect strap. config.bak holds settings for the
+    // other band: the update trigger must not bring those back.
+    if (!storageMine()) {
+      Serial.println(F("the computer holds the SMARTFOX drive"));
+      return;
+    }
+    Serial.println(F("force80M: writing /force80.flag, config.txt kept as config-2m.old, rebooting..."));
     bandWriteForceFlag();
-    FatFS.remove("/config.txt");
+    FatFS.remove("/config-2m.old");
+    FatFS.rename("/config.txt", "/config-2m.old");
+    storageSetBackupAside(configDefaultText(bandDetected()));
     delay(200);
-    rp2040.reboot();
+    foxExit(FOX_EXIT_RESTART);
   } else if (head == "unforce80M" || head == "unforce80" || head == "force2m") {
     // Remove force flag, wipe config, reboot → band falls back to GP17.
-    Serial.println(F("unforce80M: removing /force80.flag, clearing config, rebooting..."));
+    if (!storageMine()) {
+      Serial.println(F("the computer holds the SMARTFOX drive"));
+      return;
+    }
+    Serial.println(F("unforce80M: removing /force80.flag, config.txt kept as config-80m.old, rebooting..."));
     bandRemoveForceFlag();
-    FatFS.remove("/config.txt");
+    FatFS.remove("/config-80m.old");
+    FatFS.rename("/config.txt", "/config-80m.old");
+    storageSetBackupAside(configDefaultText(bandDetected()));
     delay(200);
-    rp2040.reboot();
+    foxExit(FOX_EXIT_RESTART);
   } else {
     Serial.print(F("? "));
     Serial.println(line);

@@ -1,0 +1,3 @@
+# Micromod is kept with the line ends upstream ships it with (CRLF).
+lib/micromod/src/*.c whitespace=cr-at-eol
+lib/micromod/src/*.h whitespace=cr-at-eol

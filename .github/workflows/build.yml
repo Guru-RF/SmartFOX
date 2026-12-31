@@ -38,7 +38,11 @@ jobs:
           pip install platformio
 
       - name: Build firmware
-        run: pio run -e pico
+        run: pio run -e pico -e pico_bench -e pico_classic
+
+      # After the build: the network part reads the core's headers.
+      - name: Host tests
+        run: REQUIRE_SPIFTL=1 test/host/run.sh
 
       - name: Stage UF2
         id: stage
@@ -52,14 +56,19 @@ jobs:
             OUT="smartfox-${GITHUB_SHA::7}.uf2"
           fi
           cp "$SRC" "$OUT"
+          CLASSIC="${OUT/smartfox-/smartfox-classic-}"
+          cp .pio/build/pico_classic/firmware.uf2 "$CLASSIC"
           echo "uf2=$OUT" >> "$GITHUB_OUTPUT"
-          ls -la "$OUT"
+          echo "classic=$CLASSIC" >> "$GITHUB_OUTPUT"
+          sha256sum "$OUT" "$CLASSIC"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.stage.outputs.uf2 }}
-          path: ${{ steps.stage.outputs.uf2 }}
+          path: |
+            ${{ steps.stage.outputs.uf2 }}
+            ${{ steps.stage.outputs.classic }}
 
       - name: Attach UF2 to release
         if: github.event_name == 'release'
@@ -67,4 +76,5 @@ jobs:
         with:
           files: |
             ${{ steps.stage.outputs.uf2 }}
+            ${{ steps.stage.outputs.classic }}
             flash_nuke.uf2

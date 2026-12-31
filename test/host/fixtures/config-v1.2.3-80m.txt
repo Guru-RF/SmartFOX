@@ -1,0 +1,40 @@
+# SmartFOX 80M — HF CW beacon (3.5 MHz band)
+# RF (CW keying = Si5351 output enabled/disabled directly)
+fmFreq: "3.580"
+# comma list e.g. "3.560,3.580" enables rotation; empty = no rotation
+fmFreqList: ""
+fmOffset: "2000"
+# 0 = no rotation, else seconds per freq in fmFreqList
+freqCycleSec: 0
+
+# CW (carrier is keyed directly on HF — no sidetone / volume settings)
+cwWPM: 24
+cwMessage1: "VVV de ON6URE  QRP CW BEACON ON 80M"
+cwMessage2: ""
+cwMessage3: ""
+
+# Legal callsign ID watchdog (0 = disabled)
+idCallsign: "ON6URE"
+idIntervalMin: 10
+
+# ARDF: 0 = continuous TX, 1..5 = which slot in the cycle
+ardfSlot: 0
+ardfCycleMin: 5
+
+# Schedule (RTC seeded once at boot from currentTime)
+runWindow: ""
+currentTime: ""
+
+# Battery watchdog (1S 3.7 V LiPo) — set both to 0 to disable.
+batLowVolts: 3.5
+batCutoffVolts: 3.0
+sleepBetweenSlots: true
+
+# Payload commands (80M CW-only, no audio playback):
+#   wait <s> | freq <MHz> | repeat <n> ... end
+#   cwmsg1 | cwmsg2 | cwmsg3 | cw0 | cw1 | id | temp | bat
+payload: |
+  cwmsg1
+  wait 5
+  id
+  wait 20

@@ -1,8 +1,9 @@
 #include "sensors.h"
+#include "batwatch.h"
 
-// Fixed hardware: VSYS sense on GPIO28 through a 100k/100k divider (2:1).
+// Fixed hardware: VSYS sense on GPIO28 through a 100k/100k divider (2:1,
+// batVolts() in batwatch.cpp).
 static const int batAdcPin = A2;
-static const float batDiv = 2.0f;
 
 void sensorsBegin() {
   analogReadResolution(12);
@@ -26,8 +27,14 @@ float readBattery() {
     acc += analogRead(batAdcPin);
     delay(1);
   }
-  float raw = (float)acc / N;
-  return raw * 3.3f / 4095.0f * batDiv;
+  return batVolts((float)acc / N);
+}
+
+int readBatteryRaw() {
+  // The temperature sensor may have been read since the last sample: the
+  // first conversion after a change of input is thrown away.
+  (void)analogRead(batAdcPin);
+  return analogRead(batAdcPin);
 }
 
 float readTemp() { return analogReadTemp(); }

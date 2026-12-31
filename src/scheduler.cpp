@@ -1,8 +1,12 @@
+#include "txfreq.h"
 #include "scheduler.h"
 
 static ScheduleConfig sc;
 static void (*setFreqFn)(uint64_t) = nullptr;
 
+// Slots without a clock, and a clock given in config.txt, both count from
+// power-on: from where millis() counts, not from schedulerBegin(), which
+// start-up reaches seven seconds and more later.
 static unsigned long bootMs = 0;
 static long long epochAtBoot = -1;
 static int winStart = -1, winEnd = -1;
@@ -70,9 +74,12 @@ static void splitFreqs(const String &csv) {
 void schedulerBegin(const ScheduleConfig &cfg, void (*fn)(uint64_t)) {
   sc = cfg;
   setFreqFn = fn;
-  bootMs = millis();
-  lastIDms = bootMs;
-  lastFreqSwitchMs = bootMs;
+  bootMs = 0;
+  epochAtBoot = -1;
+  winStart = winEnd = -1;
+  freqIdx = 0;
+  lastIDms = millis();
+  lastFreqSwitchMs = lastIDms;
 
   if (sc.currentTime.length() > 0)
     epochAtBoot = parseConfigTimeToEpoch(sc.currentTime);
@@ -109,6 +116,9 @@ void schedulerSetWallEpoch(long long ep) {
   epochAtBoot = ep;
   bootMs = millis();
 }
+
+void schedulerSetSlot(int slot) { sc.ardfSlot = slot > 0 ? slot : 0; }
+int schedulerSlot() { return sc.ardfSlot; }
 
 static bool inRunWindow() {
   if (winStart < 0 || winEnd < 0)
@@ -171,8 +181,7 @@ void schedulerForceNextFreq() {
   if (freqCount < 2 || !setFreqFn)
     return;
   freqIdx = (freqIdx + 1) % freqCount;
-  double mhz = freqs[freqIdx].toFloat();
-  uint64_t hz = (uint64_t)(mhz * 1e8);
+  uint64_t hz = mhzTextToCentiHz(freqs[freqIdx]);
   setFreqFn(hz);
   lastFreqSwitchMs = millis();
   Serial.print("Freq -> ");

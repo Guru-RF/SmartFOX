@@ -1,10 +1,16 @@
+#include "txfreq.h"
 #include "payload.h"
 #include "band.h"
+#include "config.h"
 #include "cw.h"
+#include "rfgate.h"
+#include "storage.h"
 #include "leds.h"
 #include "mod.h"
+#include "numfmt.h"
 #include "pots.h"
 #include "pwm.h"
+#include "radiocw.h"
 #include "rtttl.h"
 #include "scheduler.h"
 #include "sensors.h"
@@ -13,149 +19,101 @@
 #include <vector>
 
 extern Si5351 si5351;
-extern struct Config {
-  String fmFreq;
-  String fmFreqList;
-  String fmOffset;
-  int cwWPM;
-  String cwFreq;
-  int cwVolume;
-  int modVolume;
-  String cwMessage;
-  String cwMessage1;
-  String cwMessage2;
-  String cwMessage3;
-  String idCallsign;
-  String payload;
-  int ardfSlot;
-  int ardfCycleMin;
-  int idIntervalMin;
-  int freqCycleSec;
-  String runWindow;
-  String currentTime;
-  float batLowVolts;
-  float batCutoffVolts;
-  bool sleepBetweenSlots;
-} config;
 
-void radioSignal() {
-  si5351.output_enable(SI5351_CLK0, 1);
-  ledSetState(LED_TX);
+static bool ignoreSchedule = false;
+
+void payloadIgnoreSchedule(bool on) { ignoreSchedule = on; }
+
+// The payload goes on while its slot and window last; a test, and a command
+// typed on the serial port, run regardless of the schedule, until they are
+// stopped or out of time.
+// foxAbort(): the test or the run (rfgate.h) is over. The players, the keyer
+// and the telephone tones ask that too, so a long command ends with the slot
+// as well, not at the next line of the payload.
+static bool keepGoing() {
+  if (foxAbort())
+    return false;
+  return ignoreSchedule || schedulerShouldTx();
 }
 
-void radioNoSignal() {
-  si5351.output_enable(SI5351_CLK0, 0);
-  ledSetState(LED_IDLE);
-}
-
-static int cwDitMs() {
-  int wpm = config.cwWPM > 0 ? config.cwWPM : 24;
-  return 1200 / wpm;
-}
-
-void radioCwMsg(int slot) {
-  String msg;
-  switch (slot) {
-  case 1: msg = config.cwMessage1; break;
-  case 2: msg = config.cwMessage2; break;
-  case 3: msg = config.cwMessage3; break;
-  default: msg = config.cwMessage1.length() ? config.cwMessage1 : config.cwMessage;
-  }
-  if (msg.length() == 0)
+// The fox's own callsign, when it is due: between two steps, and inside a "wait"
+// and a "tone". What it interrupts goes on after it (2.0.0-rc.20): the key that
+// "cw1" holds down, and the tone. Before, the rest of the step was silent.
+static void idWhenDue() {
+  if (!schedulerIDDue() || !rfOnAir())
     return;
-  cwSetVolume(config.cwVolume > 0 ? config.cwVolume : 100);
-  radioSignal();
-  cw_string_proc(msg.c_str(), config.cwFreq.toInt(), cwDitMs());
-}
-
-void radioCw0() {
-  cwSetVolume(config.cwVolume > 0 ? config.cwVolume : 100);
-  radioSignal();
-  cw(false, config.cwFreq.toInt());
-}
-
-void radioCw1() {
-  cwSetVolume(config.cwVolume > 0 ? config.cwVolume : 100);
-  radioSignal();
-  cw(true, config.cwFreq.toInt());
-}
-
-static void sendCwId() {
-  if (config.idCallsign.length() == 0)
+  const bool keyDown = cwKeying() == CW_KEY_OUTPUT && rfCarrierWanted(); // 80 m
+  const AudioTone tone = audioToneNow();                                 // 2 m, "cw1" and "tone" alike
+  radioCwId();
+  if (!keepGoing())
     return;
-  Serial.print("CW-ID: ");
-  Serial.println(config.idCallsign);
-  bool wasTx = (ledGetState() == LED_TX);
-  cwSetVolume(config.cwVolume > 0 ? config.cwVolume : 100);
-  radioSignal();
-  cw_string_proc(config.idCallsign.c_str(), config.cwFreq.toInt(), cwDitMs());
-  if (!wasTx)
-    radioNoSignal();
-  schedulerNoteIDSent();
+  if (keyDown)
+    radioCw1();
+  else if (tone.hz > 0)
+    audioTone(tone.hz, tone.duty1024);
 }
 
 void payloadWaitMs(unsigned long ms) {
   unsigned long target = millis() + ms;
   while ((long)(target - millis()) > 0) {
-    delay(20);
+    foxDelay(20);
     schedulerTick();
     ledTick();
-    if (schedulerIDDue())
-      sendCwId();
-    if (!schedulerShouldTx())
+    foxService();
+    idWhenDue();
+    if (!keepGoing())
       break;
   }
 }
 
 static void doTone(int hz, int ms) {
-  audioTone(hz);
+  if (ms > 0)
+    radioTone(hz);
   payloadWaitMs(ms);
-  audioIdle();
+  radioTone(0);
 }
 
 static void doHoming(int sec) {
   unsigned long end = millis() + (unsigned long)sec * 1000UL;
   bool hi = false;
-  while ((long)(end - millis()) > 0 && schedulerShouldTx()) {
-    audioTone(hi ? 1100 : 700);
-    delay(180);
+  while ((long)(end - millis()) > 0 && keepGoing()) {
+    radioTone(hi ? 1100 : 700);
+    foxDelay(180);
     hi = !hi;
     schedulerTick();
     ledTick();
+    foxService();
   }
-  audioIdle();
-}
-
-static void cwSpeak(const String &s) {
-  bool wasTx = (ledGetState() == LED_TX);
-  cwSetVolume(config.cwVolume > 0 ? config.cwVolume : 100);
-  radioSignal();
-  cw_string_proc(s.c_str(), config.cwFreq.toInt(), cwDitMs());
-  if (!wasTx)
-    radioNoSignal();
+  radioTone(0);
 }
 
 static void doTemp() {
-  float t = readTemp();
   char buf[24];
-  snprintf(buf, sizeof(buf), "T %d C", (int)(t + 0.5f));
+  if (!fmtTempCw(buf, sizeof(buf), readTemp())) {
+    Serial.println("Temp: no usable reading, nothing sent");
+    radioText(""); // 80 m: "cw1" ends here all the same
+    return;
+  }
   Serial.print("Temp: ");
   Serial.println(buf);
-  cwSpeak(String(buf));
+  radioSpeak(String(buf));
 }
 
 static void doBat() {
-  float v = readBattery();
   char buf[24];
-  int whole = (int)v;
-  int dec = (int)((v - whole) * 10.0f + 0.5f);
-  snprintf(buf, sizeof(buf), "B %d.%d V", whole, dec);
+  if (!fmtBatCw(buf, sizeof(buf), readBattery())) {
+    Serial.println("Bat: no usable reading, nothing sent");
+    radioText("");
+    return;
+  }
   Serial.print("Bat: ");
   Serial.println(buf);
-  cwSpeak(String(buf));
+  radioSpeak(String(buf));
 }
 
 static String pickRandomMatching(const String &suffixLower) {
+  if (!storageMine())
+    return String();
   int count = 0;
   Dir d = FatFS.openDir("/");
   while (d.next()) {
@@ -191,13 +149,21 @@ static void doPlay(const String &nameRaw) {
   low.toLowerCase();
   Serial.print("Play: ");
   Serial.println(path);
+  if (!storageMine()) {
+    Serial.println("the computer holds the SMARTFOX drive - nothing played");
+    return;
+  }
   if (low.endsWith(".wav"))
     playWAV(path.c_str());
   else if (low.endsWith(".rtttl") || low.endsWith(".rtx"))
     playRTTTL(path.c_str());
-  else if (low.endsWith(".mod"))
+  else if (low.endsWith(".mod")) {
+    const bool carrier = radioCarrierDue();
     playMOD(path.c_str());
-  else
+    // Refused, and the carrier is off (mod.cpp): what is sent next has it back.
+    if (carrier && !rfCarrierWanted())
+      radioHold();
+  } else
     Serial.println("Unknown file extension (use .wav, .rtttl, or .mod)");
 }
 
@@ -227,8 +193,25 @@ static void doFreq(const String &mhzStr) {
   double mhz = mhzStr.toFloat();
   if (mhz <= 0)
     return;
-  uint64_t hz = (uint64_t)(mhz * 1e8);
-  si5351.set_freq(hz, SI5351_CLK0);
+  if (!freqInAnyBand(mhz)) {
+    Serial.print("freq: outside the amateur bands, ignored: ");
+    Serial.println(mhzStr);
+    return;
+  }
+  // The frequency outlives the code that sets it. What runs without RF may be
+  // a text from the web page that nobody has saved: the fox would go out on
+  // its frequency afterwards.
+  if (rfWithoutRf()) {
+    Serial.print("Freq (running without RF, not tuned): ");
+    Serial.print(mhz, 4);
+    Serial.println(" MHz");
+    return;
+  }
+  if (!rfHwTune(mhzTextToCentiHz(mhzStr))) {
+    Serial.print("freq: with the correction this would be asked for outside the band, ignored: ");
+    Serial.println(mhzStr);
+    return;
+  }
   Serial.print("Freq -> ");
   Serial.print(mhz, 4);
   Serial.println(" MHz");
@@ -278,12 +261,12 @@ void runPayload(const char *payload) {
   while (pc < (int)lines.size()) {
     schedulerTick();
     ledTick();
-    if (!schedulerShouldTx()) {
+    foxService();
+    if (!keepGoing()) {
       radioNoSignal();
       return;
     }
-    if (schedulerIDDue())
-      sendCwId();
+    idWhenDue();
 
     String &cmd = lines[pc];
 
@@ -301,6 +284,15 @@ void runPayload(const char *payload) {
       continue;
     }
 
+    // A MOD that was refused has switched the carrier off (doPlay). The step after
+    // it has it back, as it was before that file. A file has it back when it plays
+    // (pwm.cpp) and not before: a payload of nothing but refused files does not hold
+    // a carrier.
+    const bool file = cmd.startsWith("play ") || cmd.startsWith("random ") || cmd == "pwm";
+    const bool sendsNothing = cmd.startsWith("freq ") || cmd.startsWith("repeat ") || cmd == "end" || cmd == "nosignal";
+    if (!file && !sendsNothing)
+      radioResume();
+
     if (cmd.startsWith("wait ")) {
       payloadWaitMs((unsigned long)cmd.substring(5).toInt() * 1000UL);
     } else if (cmd.startsWith("play ")) {
@@ -309,6 +301,7 @@ void runPayload(const char *payload) {
       doRandom(cmd.substring(7));
     } else if (cmd.startsWith("tone ")) {
       String rest = cmd.substring(5);
+      rest.trim();
       int sp = rest.indexOf(' ');
       int hz = rest.substring(0, sp < 0 ? rest.length() : sp).toInt();
       int ms = sp < 0 ? 200 : rest.substring(sp + 1).toInt();
@@ -318,9 +311,10 @@ void runPayload(const char *payload) {
     } else if (cmd.startsWith("freq ")) {
       doFreq(cmd.substring(5));
     } else if (cmd.startsWith("repeat ")) {
+      // Every "repeat" opens a loop, "repeat 1" too: its "end" is its own
+      // and not the one of the loop around it.
       int n = cmd.substring(7).toInt();
-      if (n > 1)
-        stack.push_back({pc, n - 1});
+      stack.push_back({pc, n > 1 ? n - 1 : 0});
     } else if (cmd == "end") {
       if (!stack.empty()) {
         Frame &top = stack.back();
@@ -361,7 +355,7 @@ void runPayload(const char *payload) {
     } else if (cmd == "nosignal") {
       radioNoSignal();
     } else if (cmd == "id") {
-      sendCwId();
+      radioCwId();
     } else {
       Serial.print("Unknown command: ");
       Serial.println(cmd);

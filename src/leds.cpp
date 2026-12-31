@@ -19,8 +19,10 @@ void ledBegin(int pin) {
   phase = 0;
 }
 
+// The error pattern stays: only a restart ends what it stands for (a start that
+// failed, the battery's cutoff). Nobody else gets the LED until then (2.0.0-rc.20).
 void ledSetState(LEDState s) {
-  if (s != state) {
+  if (s != state && state != LED_ERROR) {
     state = s;
     phase = 0;
     lastChange = millis();

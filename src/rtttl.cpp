@@ -1,41 +1,40 @@
 #include "rtttl.h"
+#include "audiodur.h"
 #include "pwm.h"
+#include "rfgate.h"
 #include <FatFS.h>
 #include <ctype.h>
 
-// Octave-4 frequencies (Hz), indexed C, C#, D, D#, E, F, F#, G, G#, A, A#, B.
-static const uint16_t notesOct4[12] = {
-    262, 277, 294, 311, 330, 349, 370, 392, 415, 440, 466, 494};
-
-static int noteFreq(char base, bool sharp, int octave) {
-  int idx;
-  switch (base) {
-    case 'c': idx = sharp ? 1 : 0; break;
-    case 'd': idx = sharp ? 3 : 2; break;
-    case 'e': idx = 4; break;
-    case 'f': idx = sharp ? 6 : 5; break;
-    case 'g': idx = sharp ? 8 : 7; break;
-    case 'a': idx = sharp ? 10 : 9; break;
-    case 'b': idx = 11; break;
-    default: return 0;
+bool rtttlCheck(const char *path, String &why) {
+  File f = FatFS.open(path, "r");
+  if (!f) {
+    why = "the file cannot be opened";
+    return false;
   }
-  int f = notesOct4[idx];
-  int shift = octave - 4;
-  if (shift >= 0) f <<= shift;
-  else            f >>= -shift;
-  return f;
-}
-
-static void skipWS(const char *&p) {
-  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
-    p++;
+  int colons = 0, n = 0;
+  while (f.available() && n < 4097) {
+    if ((char)f.read() == ':')
+      colons++;
+    n++;
+  }
+  f.close();
+  if (n > 4096) {
+    why = "an RTTTL tune of more than 4096 bytes is not played in an RF test";
+    return false;
+  }
+  if (colons < 2) {
+    why = "not an RTTTL tune (name:settings:notes)";
+    return false;
+  }
+  return true;
 }
 
 void playRTTTL(const char *path) {
+  audioSetEnd(PLAYED_BAD);
   File f = FatFS.open(path, "r");
   if (!f) {
-    Serial.print("RTTTL not found: ");
-    Serial.println(path);
+    audioLog().print("RTTTL not found: ");
+    audioLog().println(path);
     return;
   }
   String s;
@@ -45,102 +44,84 @@ void playRTTTL(const char *path) {
   f.close();
   s.trim();
   if (s.length() == 0) {
-    Serial.print("RTTTL empty: ");
-    Serial.println(path);
+    audioLog().print("RTTTL empty: ");
+    audioLog().println(path);
     return;
   }
-  s.toLowerCase();
-
-  int c1 = s.indexOf(':');
-  int c2 = s.indexOf(':', c1 + 1);
-  if (c1 < 0 || c2 < 0) {
-    Serial.println("RTTTL: bad header");
-    return;
-  }
-  String defaults = s.substring(c1 + 1, c2);
-  String notes = s.substring(c2 + 1);
-
-  int defDur = 4, defOct = 6, bpm = 63;
+  // The reader of src/audiodur.h: the same one that works out, before an RF
+  // test, how long the tune plays. A file may hold several tunes (one a line).
   int pos = 0;
-  while (pos < (int)defaults.length()) {
-    int eq = defaults.indexOf('=', pos);
-    int end = defaults.indexOf(',', pos);
-    if (end < 0) end = defaults.length();
-    if (eq > pos && eq < end) {
-      char key = defaults.charAt(pos);
-      int val = defaults.substring(eq + 1, end).toInt();
-      if (val > 0) {
-        if (key == 'd') defDur = val;
-        else if (key == 'o') defOct = val;
-        else if (key == 'b') bpm = val;
+  String one;
+  RtttlTune tune;
+  if (!rtttlNextTune(s, pos, one) || !rtttlOpen(one, tune)) {
+    audioLog().println("RTTTL: bad header");
+    return;
+  }
+
+  audioLog().print("RTTTL: ");
+  audioLog().println(path);
+
+  // The notes go to the audio sink as samples (see src/audiodur.h), the
+  // way a WAV does: paced by the sink, to the last sample.
+  audioBusy = true;
+  audioSinkSetup();
+  pwm.setPin(15);
+  pwm.begin(RTTTL_RATE);
+  AudioEnd end = PLAYED_EOF;
+  for (bool have = true; have && end == PLAYED_EOF; have = rtttlNextTune(s, pos, one) && rtttlOpen(one, tune)) {
+    const char *p = tune.notes.c_str();
+    while (*p && end == PLAYED_EOF) {
+      long noteMs = 0;
+      int hz = 0;
+      if (!rtttlNext(p, tune, noteMs, hz))
+        break;
+      long tone = 0, all = 0;
+      rtttlNoteSamples(noteMs, hz, tone, all);
+      RtttlVoice v;
+      rtttlVoiceStart(v, hz, tone);
+      for (long i = 0; i < all; i++) {
+        if ((i & 127) == 0) {
+          if (foxAbort()) {
+            end = PLAYED_ABORTED;
+            break;
+          }
+          foxAudioTick();
+        }
+        if (!audioSinkWrite(rtttlVoiceNext(v))) {
+          end = foxAbort() ? PLAYED_ABORTED : PLAYED_STALLED;
+          break;
+        }
       }
     }
-    pos = end + 1;
   }
-
-  long wholeMs = 60000L * 4L / (bpm > 0 ? bpm : 63);
-
-  Serial.print("RTTTL: ");
-  Serial.println(path);
-
-  audioBusy = true;
-  const char *p = notes.c_str();
-  while (*p) {
-    skipWS(p);
-    if (!*p) break;
-
-    int dur = defDur;
-    if (isdigit((unsigned char)*p)) {
-      dur = 0;
-      while (isdigit((unsigned char)*p))
-        dur = dur * 10 + (*p++ - '0');
-      if (dur <= 0) dur = defDur;
-    }
-
-    skipWS(p);
-    char base = *p;
-    if (!base) break;
-    p++;
-
-    bool sharp = false;
-    if (*p == '#') { sharp = true; p++; }
-
-    bool dotted = false;
-    if (*p == '.') { dotted = true; p++; }
-
-    int oct = defOct;
-    if (isdigit((unsigned char)*p)) {
-      oct = *p - '0';
-      p++;
-    }
-
-    // A few RTTTLs put the dot after the octave.
-    if (*p == '.') { dotted = true; p++; }
-
-    skipWS(p);
-    if (*p == ',') p++;
-
-    long noteMs = wholeMs / dur;
-    if (dotted) noteMs = noteMs * 3 / 2;
-
-    int hz = (base == 'p') ? 0 : noteFreq(base, sharp, oct);
-
-    if (hz <= 0) {
-      audioIdle();
-      delay(noteMs);
-    } else {
-      // 15/16 tone + 1/16 silence for per-note articulation, matching
-      // PlayRtttl's "natural" style. Keeps pin 15 on the PWM slice the whole
-      // time — only the frequency changes — so there's no DC step on the
-      // FM modulator between notes.
-      long toneMs = noteMs - (noteMs >> 4);
-      long silMs = noteMs - toneMs;
-      audioTone(hz);
-      delay(toneMs);
-      audioIdle();
-      if (silMs > 0) delay(silMs);
-    }
-  }
+  if (end == PLAYED_EOF && foxAbort())
+    end = PLAYED_ABORTED;
+  // To the last sample: the sink plays out before it is ended.
+  if (end == PLAYED_EOF && !audioSinkDrain(RTTTL_RATE))
+    end = foxAbort() ? PLAYED_ABORTED : PLAYED_STALLED;
+  audioSetEnd(end);
+  pwm.end();
   audioIdle();
   audioBusy = false;
+}
+
+bool rtttlPlayMs(const char *path, uint64_t &ms, String &why) {
+  File f = FatFS.open(path, "r");
+  if (!f) {
+    why = "the file cannot be opened";
+    return false;
+  }
+  String s;
+  int n = 0;
+  while (f.available() && n < 4097) {
+    s += (char)f.read();
+    n++;
+  }
+  f.close();
+  if (n > 4096 || !rtttlDurationMs(s, ms)) {
+    why = "not an RTTTL tune of at most 4096 bytes";
+    return false;
+  }
+  ms += 250; // the sink's last buffers, as for a WAV
+  return true;
 }

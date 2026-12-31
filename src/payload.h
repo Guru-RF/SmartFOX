@@ -1,9 +1,8 @@
+#pragma once
 #include <Arduino.h>
 
 void runPayload(const char *payload);
+// Tests, and commands typed on the serial port, run whatever the schedule says.
+void payloadIgnoreSchedule(bool on);
 void payloadWaitMs(unsigned long ms);
-void radioSignal();
-void radioNoSignal();
-void radioCwMsg(int slot);
-void radioCw0();
-void radioCw1();
+#include "radiocw.h"
