@@ -3,13 +3,13 @@
 // Firmware version reported by the CLI, the web interface and /api/state.
 #if defined(SMARTFOX_RF_INHIBIT) && SMARTFOX_RF_INHIBIT
 // Bench firmware: the transmitter output cannot be switched on (rfgate.cpp).
-#define SMARTFOX_VERSION "2.0.0-rc.20+rfinhibit"
+#define SMARTFOX_VERSION "2.0.0+rfinhibit"
 #elif defined(SMARTFOX_RF_MANUAL) && SMARTFOX_RF_MANUAL
 // Manual-RF bench firmware: never transmits by itself; transmits only during
 // an RF test started on the web page (rfpolicy.h). Not a field firmware.
-#define SMARTFOX_VERSION "2.0.0-rc.20+rfmanual"
+#define SMARTFOX_VERSION "2.0.0+rfmanual"
 #else
-#define SMARTFOX_VERSION "2.0.0-rc.20"
+#define SMARTFOX_VERSION "2.0.0"
 #endif
 
 // Address plan of the USB network link (CDC-NCM). The fox is the first host
